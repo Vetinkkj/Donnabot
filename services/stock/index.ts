@@ -327,6 +327,8 @@ type IndexedProduct = {
 export type ProductSearchResult =
   | { kind: "found"; product: SerializedProduct }
   | { kind: "ambiguous"; options: SerializedProduct[] }
+  /** Não tem a peça do modelo pedido, só de outra versão (pediu "iPhone 12", só tem "12 Pro Max"). */
+  | { kind: "other_variant"; options: SerializedProduct[] }
   | { kind: "not_found" };
 
 /**
@@ -396,6 +398,14 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
     [...item.identity].some((token) => VARIANT_WORDS.has(token) && !queryTokenSet.has(token));
   if (candidates.some((candidate) => !hasUnaskedVariant(candidate))) {
     candidates = candidates.filter((candidate) => !hasUnaskedVariant(candidate));
+  } else {
+    // Só existe para outra versão: nunca oferecer como se fosse o modelo pedido.
+    const top = candidates.filter(({ score }) => score === candidates[0].score);
+    const options = top
+      .slice(0, 5)
+      .map(({ item }) => serializeProduct(item.product))
+      .sort((a, b) => Number(b.stockQuantity > 0) - Number(a.stockQuantity > 0));
+    return { kind: "other_variant", options };
   }
 
   // Empate no topo = o cliente não disse o suficiente pra escolher ("bateria",
