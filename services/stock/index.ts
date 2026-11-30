@@ -282,6 +282,32 @@ function tokenSatisfied(token: string, productTokens: Set<string>): boolean {
   return group ? group.some((word) => tokenMatches(word, productTokens)) : false;
 }
 
+// Variações da mesma peça escritas abreviadas: "FRONTAL C/ARO", "ORIG.S/ARO",
+// e o cliente diz "sem aro", "s/aro" ou "s aro". Viram um token só
+// ("sem_aro"/"com_aro"), mantendo também a palavra solta ("aro").
+const FEATURE_WORDS = ["aro", "moldura", "chassi", "flex", "ci", "cola", "lente", "tampa", "botao", "biometria", "digital"];
+
+function tagFeatures(text: string): string {
+  const features = FEATURE_WORDS.join("|");
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/(^|[^a-z0-9])s\s*\/\s*([a-z]{2,})/g, "$1 sem_$2 $2 ")
+    .replace(/(^|[^a-z0-9])c\s*\/\s*([a-z]{2,})/g, "$1 com_$2 $2 ")
+    .replace(new RegExp(`(^|\\s)(?:sem|s)\\s+(${features})(?=\\s|$)`, "g"), "$1sem_$2 $2")
+    .replace(new RegExp(`(^|\\s)(?:com|c)\\s+(${features})(?=\\s|$)`, "g"), "$1com_$2 $2")
+    .replace(/(^|\s)sem\s+([a-z]{2,})/g, "$1sem_$2 $2")
+    .replace(/(^|\s)com\s+([a-z]{2,})/g, "$1com_$2 $2");
+}
+
+function featureTokens(text: string): string[] {
+  return normalizedTokens(tagFeatures(text));
+}
+
+const isFeatureToken = (token: string) => token.startsWith("sem_") || token.startsWith("com_");
+const oppositeFeature = (token: string) => (token.startsWith("sem_") ? `com_${token.slice(4)}` : `sem_${token.slice(4)}`);
+
 type IndexedProduct = {
   product: ProductWithCategory;
   /** nome/marca/modelo/compatibilidade/categoria — o que identifica a peça */
@@ -315,10 +341,10 @@ export type ProductSearchResult =
  */
 export function matchProducts(products: ProductWithCategory[], queryText: string): ProductSearchResult {
   const indexed: IndexedProduct[] = products.map((product) => {
-    const identityTokens = normalizedTokens(
+    const identityTokens = featureTokens(
       [product.name, product.brand, product.model, product.compatibility, product.category?.name].filter(Boolean).join(" ")
     );
-    const descriptionTokens = product.description ? normalizedTokens(product.description) : [];
+    const descriptionTokens = product.description ? featureTokens(product.description) : [];
     return {
       product,
       identity: new Set(identityTokens),
@@ -338,7 +364,7 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
     ...indexed.flatMap((item) => [...item.all]),
   ]);
 
-  const queryTokens = normalizedTokens(queryText).map((token) => correctTypo(token, vocabulary));
+  const queryTokens = featureTokens(queryText).map((token) => (isFeatureToken(token) ? token : correctTypo(token, vocabulary)));
   if (queryTokens.length === 0) return { kind: "not_found" };
 
   const isIdentifier = (token: string) => /\d/.test(token) || identifierWords.has(token);
@@ -349,6 +375,8 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
 
   const candidates = indexed
     .filter((item) => required.every((token) => tokenSatisfied(token, item.identity)))
+    // pediu "sem aro" → nunca oferecer "com aro" (e vice-versa)
+    .filter((item) => !queryTokens.some((token) => isFeatureToken(token) && item.identity.has(oppositeFeature(token))))
     .map((item) => ({ item, score: queryTokens.filter((token) => tokenSatisfied(token, item.all)).length }))
     .filter(({ score }) => score > 0)
     // mais palavras batendo primeiro; empate → nome mais curto ("iPhone 11" antes de "iPhone 11 Pro")
@@ -368,6 +396,15 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   }
 
   return { kind: "found", product: serializeProduct(candidates[0].item.product) };
+}
+
+/** Busca só entre as opções que a Donna acabou de listar ("sem aro" depois de mostrar C/ARO e S/ARO). */
+export async function searchProductAmong(storeId: string, productIds: string[], queryText: string): Promise<ProductSearchResult> {
+  const products = await db.product.findMany({
+    where: { storeId, active: true, id: { in: productIds } },
+    include: { category: true },
+  });
+  return matchProducts(products, queryText);
 }
 
 export async function searchProduct(storeId: string, queryText: string): Promise<ProductSearchResult> {
