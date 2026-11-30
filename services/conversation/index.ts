@@ -112,6 +112,19 @@ function buildProductReply(product: SerializedProduct, requestedQuantity: number
   return lines.join("\n");
 }
 
+/** Não tem para o modelo pedido, só para outra versão (ex: pediu iPhone 12, tem 12 Pro Max). */
+function buildOtherVariantReply(options: SerializedProduct[], showStock: boolean): string {
+  const lines = ["Não encontrei para exatamente esse modelo 😕, mas temos para outra versão:"];
+  for (const option of options) {
+    const emoji = getCategoryEmoji(option.categoryName);
+    const stock = option.stockQuantity > 0 ? currency.format(option.price) : showStock ? "sem estoque" : "indisponível";
+    lines.push(`${emoji} ${option.name} — ${stock}`);
+  }
+  const single = options.length === 1 && options[0].stockQuantity > 0;
+  lines.push(single ? 'É essa que você precisa? Se for, toque em "Adicionar" 👇' : "Alguma delas serve? Se não, me diga o modelo certinho do aparelho.");
+  return lines.join("\n");
+}
+
 /** Vários produtos servem pro que o cliente disse — lista e pergunta o modelo em vez de chutar. */
 function buildAmbiguousReply(options: SerializedProduct[], showStock: boolean): string {
   const lines = ["Temos algumas opções 🙂"];
@@ -366,6 +379,17 @@ async function resolveReply(
         reply: notFoundReply(store.showStockQuantity),
         context: { ...context, lastProduct: undefined, lastOptions: undefined },
         buttons: [HUMAN_BUTTON],
+      };
+    }
+
+    if (result.kind === "other_variant") {
+      const [only] = result.options;
+      const lastProduct =
+        result.options.length === 1 && only.stockQuantity > 0 ? { id: only.id, name: only.name, quantity: 1 } : undefined;
+      return {
+        reply: buildOtherVariantReply(result.options, store.showStockQuantity),
+        context: { ...context, lastProduct, lastOptions: result.options.map((option) => option.id) },
+        buttons: [lastProduct ? ADD_TO_CART_BUTTON : HUMAN_BUTTON],
       };
     }
 
