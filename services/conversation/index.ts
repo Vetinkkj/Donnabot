@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { getAiProvider } from "@/services/ai";
 import type { ParsedMessage } from "@/services/ai";
 import { getWhatsAppProviderFor, type WhatsAppButton } from "@/services/whatsapp";
-import { getCategoryEmoji, getProduct, searchProduct, type SerializedProduct } from "@/services/stock";
+import { getCategoryEmoji, getProduct, searchProduct, searchProductAmong, type SerializedProduct } from "@/services/stock";
 import { cancelOrder, createOrderFromCart } from "@/services/orders";
 import { isStoreOperational, resolveStoreWhatsAppConfig } from "@/services/store";
 
@@ -17,6 +17,8 @@ type CartItem = {
 
 type ConversationContext = {
   lastProduct?: { id: string; name: string; quantity: number };
+  /** Opções da última lista "Temos algumas opções" — a próxima mensagem escolhe entre elas primeiro. */
+  lastOptions?: string[];
   cart?: CartItem[];
   pendingOrderId?: string;
 };
@@ -348,14 +350,30 @@ async function resolveReply(
     const query = parsed.productQuery.trim();
 
     const searchText = query.length >= 2 ? query : context.lastProduct?.name;
-    const result = searchText ? await searchProduct(storeId, searchText) : ({ kind: "not_found" } as const);
+
+    // Acabou de listar opções? "sem aro", "a do 12", "a original" escolhe entre
+    // elas. Se nada delas servir, é um pedido novo e busca no catálogo todo.
+    let result: Awaited<ReturnType<typeof searchProduct>> = { kind: "not_found" };
+    if (searchText && context.lastOptions?.length) {
+      result = await searchProductAmong(storeId, context.lastOptions, searchText);
+    }
+    if (result.kind === "not_found" && searchText) {
+      result = await searchProduct(storeId, searchText);
+    }
 
     if (result.kind === "not_found") {
-      return { reply: notFoundReply(store.showStockQuantity), context: { ...context, lastProduct: undefined }, buttons: [HUMAN_BUTTON] };
+      return {
+        reply: notFoundReply(store.showStockQuantity),
+        context: { ...context, lastProduct: undefined, lastOptions: undefined },
+        buttons: [HUMAN_BUTTON],
+      };
     }
 
     if (result.kind === "ambiguous") {
-      return { reply: buildAmbiguousReply(result.options, store.showStockQuantity), context: { ...context, lastProduct: undefined } };
+      return {
+        reply: buildAmbiguousReply(result.options, store.showStockQuantity),
+        context: { ...context, lastProduct: undefined, lastOptions: result.options.map((option) => option.id) },
+      };
     }
 
     const product = result.product;
@@ -374,7 +392,7 @@ async function resolveReply(
 
     return {
       reply,
-      context: { ...context, lastProduct },
+      context: { ...context, lastProduct, lastOptions: undefined },
       buttons: [lastProduct ? ADD_TO_CART_BUTTON : HUMAN_BUTTON],
       image,
     };
