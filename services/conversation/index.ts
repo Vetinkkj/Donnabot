@@ -112,28 +112,63 @@ function buildProductReply(product: SerializedProduct, requestedQuantity: number
   return lines.join("\n");
 }
 
+const NUMBER_EMOJI = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣"];
+
+function optionLine(option: SerializedProduct, index: number, showStock: boolean): string {
+  const stock = option.stockQuantity > 0 ? currency.format(option.price) : showStock ? "sem estoque" : "indisponível";
+  return `${NUMBER_EMOJI[index] ?? `${index + 1}.`} ${option.name} — ${stock}`;
+}
+
+const ORDINALS = ["primeir", "segund", "terceir", "quart", "quint", "sext", "setim", "oitav", "non"];
+
+/**
+ * Cliente respondeu a lista numerada com a posição: "2", "2️⃣", "a 2", "opção 2",
+ * "quero a segunda", "nº 3". Devolve o índice (0-based) ou null se não for isso.
+ * Só vale número de 1 até o tamanho da lista — "11" ou "12" continuam sendo modelo.
+ */
+function parseOptionChoice(text: string, optionCount: number): number | null {
+  const normalized = text
+    .replace(/([1-9])\uFE0F?\u20E3/g, "$1")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const withoutFiller = normalized
+    .replace(/^(?:eu )?(?:quero|queria|vou querer|vou levar|pode ser|manda|me ve|prefiro)\s+/, "")
+    .replace(/^(?:a|o|n|no|numero|opcao|op|item)\s+/, "")
+    .replace(/^(?:a|o|n|no|numero|opcao|op|item)\s+/, "")
+    .replace(/\s+(?:opcao|op|por favor|pfv|pf)$/, "")
+    .trim();
+
+  let index: number | null = null;
+  if (/^\d{1,2}$/.test(withoutFiller)) index = Number(withoutFiller) - 1;
+  else {
+    const ordinal = ORDINALS.findIndex((stem) => new RegExp(`^${stem}[oa]$`).test(withoutFiller));
+    if (ordinal !== -1) index = ordinal;
+  }
+  return index !== null && index >= 0 && index < optionCount ? index : null;
+}
+
 /** Não tem para o modelo pedido, só para outra versão (ex: pediu iPhone 12, tem 12 Pro Max). */
 function buildOtherVariantReply(options: SerializedProduct[], showStock: boolean): string {
   const lines = ["Não encontrei para exatamente esse modelo 😕, mas temos para outra versão:"];
-  for (const option of options) {
-    const emoji = getCategoryEmoji(option.categoryName);
-    const stock = option.stockQuantity > 0 ? currency.format(option.price) : showStock ? "sem estoque" : "indisponível";
-    lines.push(`${emoji} ${option.name} — ${stock}`);
-  }
+  options.forEach((option, index) => lines.push(optionLine(option, index, showStock)));
   const single = options.length === 1 && options[0].stockQuantity > 0;
-  lines.push(single ? 'É essa que você precisa? Se for, toque em "Adicionar" 👇' : "Alguma delas serve? Se não, me diga o modelo certinho do aparelho.");
+  lines.push(
+    single
+      ? 'É essa que você precisa? Se for, toque em "Adicionar" 👇'
+      : "Alguma delas serve? Responda com o número da opção, ou me diga o modelo certinho do aparelho."
+  );
   return lines.join("\n");
 }
 
 /** Vários produtos servem pro que o cliente disse — lista e pergunta o modelo em vez de chutar. */
 function buildAmbiguousReply(options: SerializedProduct[], showStock: boolean): string {
   const lines = ["Temos algumas opções 🙂"];
-  for (const option of options) {
-    const emoji = getCategoryEmoji(option.categoryName);
-    const stock = option.stockQuantity > 0 ? currency.format(option.price) : showStock ? "sem estoque" : "indisponível";
-    lines.push(`${emoji} ${option.name} — ${stock}`);
-  }
-  lines.push("Qual delas você quer? Se for para outro aparelho, me diga o modelo.");
+  options.forEach((option, index) => lines.push(optionLine(option, index, showStock)));
+  lines.push("Qual delas você quer? Responda com o número da opção 🙂 Se for para outro aparelho, me diga o modelo.");
   return lines.join("\n");
 }
 
@@ -256,14 +291,52 @@ async function addLastProductToCart(storeId: string, context: ConversationContex
   };
 }
 
+/** Resposta de uma peça específica (achada pela busca ou escolhida pelo número da lista). */
+function offerProduct(
+  store: { showStockQuantity: boolean },
+  context: ConversationContext,
+  product: SerializedProduct,
+  quantity: number
+): ResolvedReply {
+  const reply = buildProductReply(product, quantity, store.showStockQuantity);
+  const offeredQuantity = Math.min(quantity, product.stockQuantity);
+  // Estoque escondido e pedido maior que o estoque: não oferece "Adicionar" com
+  // menos unidades (o carrinho revelaria a quantidade) — passa para um atendente.
+  const canOffer = product.stockQuantity > 0 && (store.showStockQuantity || product.stockQuantity >= quantity);
+  const lastProduct = canOffer ? { id: product.id, name: product.name, quantity: offeredQuantity } : undefined;
+
+  const image =
+    lastProduct && product.imageUrl
+      ? { url: product.imageUrl, caption: `${product.name} — ${currency.format(product.price)}` }
+      : undefined;
+
+  return {
+    reply,
+    context: { ...context, lastProduct, lastOptions: undefined },
+    buttons: [lastProduct ? ADD_TO_CART_BUTTON : HUMAN_BUTTON],
+    image,
+  };
+}
+
 async function resolveReply(
   store: { welcomeMessage: string; showStockQuantity: boolean },
   storeId: string,
   customerId: string,
   conversationContext: Prisma.JsonValue,
-  parsed: ParsedMessage
+  parsed: ParsedMessage,
+  rawText: string
 ): Promise<ResolvedReply> {
   const context = readContext(conversationContext);
+
+  // Respondeu a lista numerada ("2", "a segunda")? Antes do NLU decidir a
+  // intenção — sozinho, "2" pareceria saudação.
+  if (context.lastOptions?.length) {
+    const choice = parseOptionChoice(rawText, context.lastOptions.length);
+    if (choice !== null) {
+      const product = await getProduct(storeId, context.lastOptions[choice]);
+      if (product?.active) return offerProduct(store, context, product, 1);
+    }
+  }
 
   if (parsed.intent === "human_handoff") {
     return { reply: HUMAN_HANDOFF_REPLY, context, handoff: true };
@@ -400,26 +473,7 @@ async function resolveReply(
       };
     }
 
-    const product = result.product;
-    const reply = buildProductReply(product, parsed.quantity, store.showStockQuantity);
-    const offeredQuantity = Math.min(parsed.quantity, product.stockQuantity);
-    // Estoque escondido e pedido maior que o estoque: não oferece "Adicionar" com
-    // menos unidades (o carrinho revelaria a quantidade) — passa para um atendente.
-    const canOffer =
-      product.stockQuantity > 0 && (store.showStockQuantity || product.stockQuantity >= parsed.quantity);
-    const lastProduct = canOffer ? { id: product.id, name: product.name, quantity: offeredQuantity } : undefined;
-
-    const image =
-      lastProduct && product.imageUrl
-        ? { url: product.imageUrl, caption: `${product.name} — ${currency.format(product.price)}` }
-        : undefined;
-
-    return {
-      reply,
-      context: { ...context, lastProduct, lastOptions: undefined },
-      buttons: [lastProduct ? ADD_TO_CART_BUTTON : HUMAN_BUTTON],
-      image,
-    };
+    return offerProduct(store, context, result.product, parsed.quantity);
   }
 
   return { reply: FALLBACK_REPLY, context };
@@ -475,6 +529,13 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
     return { reply: null, conversationId: conversation.id, status: conversation.status };
   }
 
+  if (store.botPaused) {
+    // Donna pausada pela loja (Configurações): a mensagem fica no Atendimento
+    // para a equipe responder, mas a Donna não manda nada.
+    await db.conversation.update({ where: { id: conversation.id }, data: { lastMessageAt: new Date() } });
+    return { reply: null, conversationId: conversation.id, status: conversation.status };
+  }
+
   let resumedAfterTimeout = false;
   if (conversation.status !== "BOT") {
     if (!(await isHumanHandoffAbandoned(conversation))) {
@@ -493,7 +554,7 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
   const ai = getAiProvider();
   const parsed = await ai.parseMessage(text);
 
-  const resolved = await resolveReply(store, storeId, customer.id, conversation.context, parsed);
+  const resolved = await resolveReply(store, storeId, customer.id, conversation.context, parsed, text);
   const { context, handoff, buttons, image } = resolved;
   const reply = resumedAfterTimeout ? `${RESUMED_AFTER_TIMEOUT_PREFIX}\n\n${resolved.reply}` : resolved.reply;
 
