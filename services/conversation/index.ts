@@ -409,7 +409,8 @@ async function isHumanHandoffAbandoned(conversation: { id: string; status: strin
   if (conversation.status === "HUMAN" && conversation.assignedUserId) return false;
 
   const lastStoreMessage = await db.message.findFirst({
-    where: { conversationId: conversation.id, direction: "OUT" },
+    // Resposta automática do WhatsApp Business não conta como a loja atendendo.
+    where: { conversationId: conversation.id, direction: "OUT", NOT: { content: { startsWith: AUTO_PHONE_PREFIX } } },
     orderBy: { createdAt: "desc" },
     select: { createdAt: true },
   });
@@ -498,11 +499,48 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
  * atendimento. Se o lojista puxou conversa com um cliente novo, ela já nasce
  * humana, pra Donna não se intrometer quando o cliente responder.
  */
+// Mensagem do "celular da loja" que chega logo depois da do cliente não foi
+// digitada por ninguém: é resposta automática do WhatsApp Business.
+const AUTO_REPLY_WINDOW_MS = 15 * 1000;
+const PHONE_PREFIX = "📱 ";
+const AUTO_PHONE_PREFIX = "📱 (automática) ";
+
+/**
+ * Mensagem de saudação/ausência do app WhatsApp Business também chega como
+ * "echo", igual a uma resposta do lojista. Sem isso a Donna pausava a
+ * conversa toda vez que a mensagem automática da loja disparava. A Meta não
+ * diz se foi automática, então: chegou poucos segundos depois do cliente, ou
+ * a loja já mandou exatamente esse texto pelo celular para outro cliente.
+ */
+async function isAutomaticPhoneMessage(storeId: string, conversationId: string, text: string): Promise<boolean> {
+  const lastIncoming = await db.message.findFirst({
+    where: { conversationId, direction: "IN" },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true },
+  });
+  if (lastIncoming && Date.now() - lastIncoming.createdAt.getTime() < AUTO_REPLY_WINDOW_MS) return true;
+
+  const sameTextElsewhere = await db.message.findFirst({
+    where: {
+      direction: "OUT",
+      content: { in: [`${PHONE_PREFIX}${text}`, `${AUTO_PHONE_PREFIX}${text}`] },
+      conversation: { storeId, id: { not: conversationId } },
+    },
+    select: { id: true },
+  });
+  return sameTextElsewhere !== null;
+}
+
 export async function handleOwnerReplyFromPhone(storeId: string, customerPhone: string, text: string) {
   const customer = await getOrCreateCustomer(storeId, customerPhone);
   const conversation = await getOrCreateConversation(storeId, customer.id);
 
-  await saveMessage(conversation.id, "OUT", `📱 ${text}`);
+  if (await isAutomaticPhoneMessage(storeId, conversation.id, text)) {
+    await saveMessage(conversation.id, "OUT", `${AUTO_PHONE_PREFIX}${text}`);
+    return { conversationId: conversation.id, pausedBot: false };
+  }
+
+  await saveMessage(conversation.id, "OUT", `${PHONE_PREFIX}${text}`);
   await db.conversation.update({
     where: { id: conversation.id },
     data: { status: "HUMAN", lastMessageAt: new Date() },
