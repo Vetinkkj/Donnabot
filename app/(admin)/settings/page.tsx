@@ -29,6 +29,7 @@ export default async function SettingsPage() {
         defaultMinStock: store.defaultMinStock,
         showStockQuantity: store.showStockQuantity,
       }}
+      botPaused={store.botPaused}
       whatsapp={{ initialStatus: integrationsStatus, embeddedSignup, isPlatformAdmin }}
       userEmail={session?.user?.email ?? null}
       // Variáveis de ambiente do servidor: assunto do dono da plataforma, não do lojista. Só o NOME do provedor, nunca chaves.
