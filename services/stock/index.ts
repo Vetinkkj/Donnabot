@@ -256,7 +256,7 @@ function tokenMatches(queryToken: string, productTokens: Set<string>): boolean {
 // "tela". Se o cliente citou um tipo, o produto tem que ser desse tipo — senão
 // "tela iphone 11" listava bateria, tampa e campainha de iPhone 11.
 const PART_TYPE_GROUPS: string[][] = [
-  ["tela", "display", "frontal", "lcd", "touch", "modulo", "oled", "incell"],
+  ["tela", "ft", "frontal", "frontais", "display", "lcd", "touch", "modulo", "oled", "incell"],
   ["bateria", "pilha"],
   ["conector", "dock"],
   ["camera", "lente"],
