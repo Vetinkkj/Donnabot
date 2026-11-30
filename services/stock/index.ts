@@ -251,6 +251,37 @@ function tokenMatches(queryToken: string, productTokens: Set<string>): boolean {
   return false;
 }
 
+// Tipos de peça e os nomes que lojas e clientes usam para cada um. Cada loja
+// cadastra de um jeito ("FRONTAL IPHONE 11", "DISPLAY", "TELA"); o cliente diz
+// "tela". Se o cliente citou um tipo, o produto tem que ser desse tipo — senão
+// "tela iphone 11" listava bateria, tampa e campainha de iPhone 11.
+const PART_TYPE_GROUPS: string[][] = [
+  ["tela", "ft", "frontal", "frontais", "display", "lcd", "touch", "modulo", "oled", "incell"],
+  ["bateria", "pilha"],
+  ["conector", "dock"],
+  ["camera", "lente"],
+  ["capa", "capinha", "case", "capinhas"],
+  ["campainha", "falante"],
+  ["auricular"],
+  ["tampa", "traseira"],
+  ["pelicula"],
+  ["biometria"],
+  ["carregador", "fonte"],
+  ["cabo"],
+  ["fone"],
+];
+
+function partTypeGroup(token: string): string[] | undefined {
+  return PART_TYPE_GROUPS.find((group) => group.some((word) => tokenMatches(token, new Set([word]))));
+}
+
+/** O token do cliente aparece no produto — direto, ou por um sinônimo do mesmo tipo de peça. */
+function tokenSatisfied(token: string, productTokens: Set<string>): boolean {
+  if (tokenMatches(token, productTokens)) return true;
+  const group = partTypeGroup(token);
+  return group ? group.some((word) => tokenMatches(word, productTokens)) : false;
+}
+
 type IndexedProduct = {
   product: ProductWithCategory;
   /** nome/marca/modelo/compatibilidade/categoria — o que identifica a peça */
@@ -301,18 +332,24 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
     ...KNOWN_BRANDS,
     ...products.flatMap((p) => normalizedTokens([p.brand, p.model].filter(Boolean).join(" "))),
   ]);
-  const vocabulary = new Set([...KNOWN_BRANDS, ...indexed.flatMap((item) => [...item.all])]);
+  const vocabulary = new Set([
+    ...KNOWN_BRANDS,
+    ...PART_TYPE_GROUPS.flat(),
+    ...indexed.flatMap((item) => [...item.all]),
+  ]);
 
   const queryTokens = normalizedTokens(queryText).map((token) => correctTypo(token, vocabulary));
   if (queryTokens.length === 0) return { kind: "not_found" };
 
   const isIdentifier = (token: string) => /\d/.test(token) || identifierWords.has(token);
   const isCategory = (token: string) => [...categoryWords].some((word) => tokenMatches(token, new Set([word])));
-  const required = queryTokens.filter((token) => isIdentifier(token) || isCategory(token));
+  const required = queryTokens.filter(
+    (token) => isIdentifier(token) || isCategory(token) || partTypeGroup(token) !== undefined
+  );
 
   const candidates = indexed
-    .filter((item) => required.every((token) => tokenMatches(token, item.identity)))
-    .map((item) => ({ item, score: queryTokens.filter((token) => tokenMatches(token, item.all)).length }))
+    .filter((item) => required.every((token) => tokenSatisfied(token, item.identity)))
+    .map((item) => ({ item, score: queryTokens.filter((token) => tokenSatisfied(token, item.all)).length }))
     .filter(({ score }) => score > 0)
     // mais palavras batendo primeiro; empate → nome mais curto ("iPhone 11" antes de "iPhone 11 Pro")
     .sort((a, b) => b.score - a.score || a.item.nameLength - b.item.nameLength);
