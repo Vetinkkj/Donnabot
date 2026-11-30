@@ -9,6 +9,7 @@ import { PageHeader } from "@/components/admin/page-ui";
 import { ChangePasswordForm } from "@/components/admin/ChangePasswordForm";
 import { WhatsAppIntegrationForm } from "@/components/admin/WhatsAppIntegrationForm";
 import { BotPauseCard } from "@/components/admin/BotPauseCard";
+import { SavedContactsCard, type SavedContactsInfo } from "@/components/admin/SavedContactsCard";
 import {
   SaveFeedback,
   SettingsSection,
@@ -33,12 +34,14 @@ const TABS: { id: Tab; label: string; description: string; icon: typeof Store; a
 export function SettingsView({
   storeSettings,
   botPaused,
+  savedContacts,
   whatsapp,
   userEmail,
   platform,
 }: {
   storeSettings: StoreSettings;
   botPaused: boolean;
+  savedContacts: SavedContactsInfo;
   whatsapp: WhatsAppProps;
   userEmail: string | null;
   /** Só para isPlatformAdmin: provedores ativos no servidor (nunca chaves). */
@@ -67,6 +70,7 @@ export function SettingsView({
     content = (
       <form onSubmit={form.submit} className="flex flex-col gap-5" noValidate>
         {tab === "donna" && <BotPauseCard initialPaused={botPaused} />}
+        {tab === "donna" && <SavedContactsCard initial={savedContacts} />}
         <SaveFeedback error={form.error} savedAt={form.savedAt} />
         <StoreSettingsFields part={tab === "loja" ? "store" : "donna"} values={form.values} update={form.update} fieldErrors={form.fieldErrors} />
       </form>

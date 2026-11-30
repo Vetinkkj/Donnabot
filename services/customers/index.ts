@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import { listSavedPhoneKeys, phoneKey } from "@/services/saved-contacts";
 
 /**
  * Lista de clientes com números calculados a partir dos pedidos reais:
@@ -19,6 +20,7 @@ export async function listCustomers(storeId: string) {
     },
     orderBy: { createdAt: "desc" },
   });
+  const savedKeys = await listSavedPhoneKeys(storeId);
 
   return customers.map((customer) => {
     const paidDates = customer.orders.map((order) => (order.payment?.paidAt ?? order.createdAt).getTime());
@@ -33,6 +35,7 @@ export async function listCustomers(storeId: string) {
       conversationId: customer.conversations[0]?.id ?? null,
       lastInteractionAt: customer.conversations[0]?.lastMessageAt ?? null,
       createdAt: customer.createdAt,
+      saved: savedKeys.has(phoneKey(customer.whatsappPhone)),
     };
   });
 }

@@ -21,6 +21,8 @@ type Customer = {
   conversationId: string | null;
   lastInteractionAt: string | null;
   createdAt: string;
+  /** Contato salvo (agenda do WhatsApp ou marcado aqui) — para "responder só contatos salvos". */
+  saved: boolean;
 };
 
 type Segment = "all" | "buyers" | "recurring" | "no-purchase" | "new";
@@ -102,6 +104,22 @@ export default function CustomersPage() {
     if (sort === "name") sorted.sort((a, b) => displayName(a).localeCompare(displayName(b), "pt-BR"));
     return sorted;
   }, [searched, segment, sort]);
+
+  async function toggleSaved(customer: Customer) {
+    const next = !customer.saved;
+    setCustomers((list) => list?.map((c) => (c.id === customer.id ? { ...c, saved: next } : c)) ?? null);
+    try {
+      const res = await fetch(`/api/admin/customers/${customer.id}/saved`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ saved: next }),
+      });
+      if (!res.ok) throw new Error();
+    } catch {
+      setCustomers((list) => list?.map((c) => (c.id === customer.id ? { ...c, saved: !next } : c)) ?? null);
+      setError("Não consegui salvar o contato. Tente de novo.");
+    }
+  }
 
   const buyers = (customers ?? []).filter((c) => c.paidOrdersCount > 0).length;
   const hasFilters = query !== "" || segment !== "all";
@@ -203,6 +221,19 @@ export default function CustomersPage() {
                               {displayName(customer)}
                             </Link>
                             <CustomerTag customer={customer} />
+                            <button
+                              type="button"
+                              onClick={() => toggleSaved(customer)}
+                              title={customer.saved ? "Contato salvo — clique para tirar" : "Marcar como contato salvo"}
+                              className={cn(
+                                "shrink-0 rounded-full border px-2 py-0.5 text-[11px] transition-colors",
+                                customer.saved
+                                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                                  : "border-white/10 text-zinc-500 hover:border-white/20 hover:text-zinc-300"
+                              )}
+                            >
+                              {customer.saved ? "★ Salvo" : "☆ Salvar"}
+                            </button>
                           </span>
                           {customer.name && <span className="block text-xs text-zinc-500">{formatPhone(customer.whatsappPhone)}</span>}
                         </span>
