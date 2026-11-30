@@ -293,6 +293,8 @@ function tagFeatures(text: string): string {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    // "câmera frontal" é câmera, não tela — sem isso "frontal" casava com o sinônimo de tela
+    .replace(/(^|[^a-z0-9])(?:camera|cam)\s+frontal(?=[^a-z0-9]|$)/g, "$1camera camera_frontal")
     .replace(/(^|[^a-z0-9])s\s*\/\s*([a-z]{2,})/g, "$1 sem_$2 $2 ")
     .replace(/(^|[^a-z0-9])c\s*\/\s*([a-z]{2,})/g, "$1 com_$2 $2 ")
     .replace(new RegExp(`(^|\\s)(?:sem|s)\\s+(${features})(?=\\s|$)`, "g"), "$1sem_$2 $2")
@@ -304,6 +306,11 @@ function tagFeatures(text: string): string {
 function featureTokens(text: string): string[] {
   return normalizedTokens(tagFeatures(text));
 }
+
+// Versões do mesmo aparelho. "iPhone 11" não é "iPhone 11 Pro": se o cliente
+// não citou a versão, peças de Pro/Max/Plus... só entram se não houver a do
+// modelo básico.
+const VARIANT_WORDS = new Set(["pro", "max", "plus", "mini", "ultra", "lite", "fe", "prime", "power", "play", "neo", "note", "edge"]);
 
 const isFeatureToken = (token: string) => token.startsWith("sem_") || token.startsWith("com_");
 const oppositeFeature = (token: string) => (token.startsWith("sem_") ? `com_${token.slice(4)}` : `sem_${token.slice(4)}`);
@@ -373,7 +380,7 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
     (token) => isIdentifier(token) || isCategory(token) || partTypeGroup(token) !== undefined
   );
 
-  const candidates = indexed
+  let candidates = indexed
     .filter((item) => required.every((token) => tokenSatisfied(token, item.identity)))
     // pediu "sem aro" → nunca oferecer "com aro" (e vice-versa)
     .filter((item) => !queryTokens.some((token) => isFeatureToken(token) && item.identity.has(oppositeFeature(token))))
@@ -383,6 +390,13 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
     .sort((a, b) => b.score - a.score || a.item.nameLength - b.item.nameLength);
 
   if (candidates.length === 0) return { kind: "not_found" };
+
+  const queryTokenSet = new Set(queryTokens);
+  const hasUnaskedVariant = ({ item }: (typeof candidates)[number]) =>
+    [...item.identity].some((token) => VARIANT_WORDS.has(token) && !queryTokenSet.has(token));
+  if (candidates.some((candidate) => !hasUnaskedVariant(candidate))) {
+    candidates = candidates.filter((candidate) => !hasUnaskedVariant(candidate));
+  }
 
   // Empate no topo = o cliente não disse o suficiente pra escolher ("bateria",
   // "tela de iphone" com vários modelos) → Donna pergunta em vez de chutar.
