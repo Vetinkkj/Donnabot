@@ -256,7 +256,8 @@ function tokenMatches(queryToken: string, productTokens: Set<string>): boolean {
 // "tela". Se o cliente citou um tipo, o produto tem que ser desse tipo — senão
 // "tela iphone 11" listava bateria, tampa e campainha de iPhone 11.
 const PART_TYPE_GROUPS: string[][] = [
-  ["tela", "ft", "frontal", "frontais", "display", "lcd", "touch", "modulo", "oled", "incell"],
+  // OLED, INCELL, LCD... são a qualidade da tela, não sinônimos: diferenciam as opções.
+  ["tela", "ft", "frontal", "frontais", "display", "displays", "modulo"],
   ["bateria", "pilha"],
   ["conector", "dock"],
   ["camera", "lente"],
@@ -321,6 +322,8 @@ type IndexedProduct = {
   identity: Set<string>;
   /** identity + descrição — só pra pontuar, nunca pra exigir */
   all: Set<string>;
+  /** Pedaços separados por "/" — cada um é um modelo compatível ("12/12 PRO" = 12 e 12 Pro). */
+  segments: Set<string>[];
   nameLength: number;
 };
 
@@ -354,10 +357,15 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
       [product.name, product.brand, product.model, product.compatibility, product.category?.name].filter(Boolean).join(" ")
     );
     const descriptionTokens = product.description ? featureTokens(product.description) : [];
+    const segments = tagFeatures([product.name, product.model, product.compatibility].filter(Boolean).join(" / "))
+      .split("/")
+      .map((segment) => new Set(normalizedTokens(segment)))
+      .filter((segment) => segment.size > 0);
     return {
       product,
       identity: new Set(identityTokens),
       all: new Set([...identityTokens, ...descriptionTokens]),
+      segments,
       nameLength: normalizedTokens(product.name).length,
     };
   });
@@ -394,8 +402,20 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   if (candidates.length === 0) return { kind: "not_found" };
 
   const queryTokenSet = new Set(queryTokens);
-  const hasUnaskedVariant = ({ item }: (typeof candidates)[number]) =>
-    [...item.identity].some((token) => VARIANT_WORDS.has(token) && !queryTokenSet.has(token));
+  const queryModelNumbers = queryTokens.filter((token) => /\d/.test(token));
+  const askedVariants = queryTokens.filter((token) => VARIANT_WORDS.has(token));
+  // Um modelo listado serve se tem exatamente a versão pedida: nem a menos
+  // ("12/12 PRO" não serve pra "12 Pro Max") nem a mais ("12 PRO MAX" não
+  // serve pra "12").
+  const segmentFits = (segment: Set<string>) =>
+    askedVariants.every((token) => segment.has(token)) &&
+    ![...segment].some((token) => VARIANT_WORDS.has(token) && !queryTokenSet.has(token));
+  const hasUnaskedVariant = ({ item }: (typeof candidates)[number]) => {
+    const withModel = item.segments.filter((segment) => queryModelNumbers.some((token) => segment.has(token)));
+    const relevant = withModel.length > 0 ? withModel : item.segments;
+    if (relevant.length === 0) return askedVariants.length > 0;
+    return !relevant.some(segmentFits);
+  };
   if (candidates.some((candidate) => !hasUnaskedVariant(candidate))) {
     candidates = candidates.filter((candidate) => !hasUnaskedVariant(candidate));
   } else {
