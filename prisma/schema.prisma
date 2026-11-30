@@ -41,6 +41,11 @@ model Store {
   // Pausa geral (Configurações → Donna): a Donna não responde nenhum cliente;
   // as mensagens continuam chegando no Atendimento para a equipe.
   botPaused              Boolean     @default(false)
+  // Donna responde só números salvos (agenda do WhatsApp da loja + marcados no
+  // painel). Os demais ficam no Atendimento, sem resposta automática.
+  replyOnlySavedContacts Boolean     @default(false)
+  // Quando a loja pediu à Meta a agenda do WhatsApp Business (só dá uma vez).
+  contactsSyncRequestedAt DateTime?
 
   // Controle de acesso/assinatura. Enquanto não for ACTIVE (ou depois de
   // subscriptionExpiresAt passar), o painel fica bloqueado pro dono e a
@@ -79,6 +84,7 @@ model Store {
 
   users         User[]
   customers     Customer[]
+  savedContacts SavedContact[]
   categories    Category[]
   products      Product[]
   orders        Order[]
@@ -334,6 +340,30 @@ model Conversation {
   @@index([storeId])
   @@index([storeId, status])
   @@map("conversations")
+}
+
+enum SavedContactSource {
+  PHONE // agenda do WhatsApp Business da loja (webhook smb_app_state_sync)
+  MANUAL // marcado à mão na tela de Clientes
+}
+
+/// Números "salvos" da loja, para a opção "responder só contatos salvos".
+model SavedContact {
+  id        String             @id @default(cuid())
+  storeId   String
+  /// Número normalizado para comparar (só dígitos, celular BR sem o 9 extra).
+  phoneKey  String
+  phone     String
+  name      String?
+  source    SavedContactSource
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Cascade)
+
+  @@unique([storeId, phoneKey])
+  @@index([storeId])
+  @@map("saved_contacts")
 }
 
 enum MessageDirection {

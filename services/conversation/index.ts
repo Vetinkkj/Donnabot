@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { getAiProvider } from "@/services/ai";
 import type { ParsedMessage } from "@/services/ai";
 import { getWhatsAppProviderFor, type WhatsAppButton } from "@/services/whatsapp";
+import { isSavedContact } from "@/services/saved-contacts";
 import { getCategoryEmoji, getProduct, searchProduct, searchProductAmong, type SerializedProduct } from "@/services/stock";
 import { cancelOrder, createOrderFromCart } from "@/services/orders";
 import { isStoreOperational, resolveStoreWhatsAppConfig } from "@/services/store";
@@ -532,6 +533,13 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
   if (store.botPaused) {
     // Donna pausada pela loja (Configurações): a mensagem fica no Atendimento
     // para a equipe responder, mas a Donna não manda nada.
+    await db.conversation.update({ where: { id: conversation.id }, data: { lastMessageAt: new Date() } });
+    return { reply: null, conversationId: conversation.id, status: conversation.status };
+  }
+
+  if (store.replyOnlySavedContacts && !(await isSavedContact(storeId, phone))) {
+    // Loja escolheu "responder só contatos salvos": número fora da lista fica
+    // no Atendimento para a equipe, sem resposta automática.
     await db.conversation.update({ where: { id: conversation.id }, data: { lastMessageAt: new Date() } });
     return { reply: null, conversationId: conversation.id, status: conversation.status };
   }

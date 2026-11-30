@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getCurrentStoreId } from "@/lib/current-store";
 import { handleIncomingMessage, handleOwnerReplyFromPhone } from "@/services/conversation";
 import { getStoreByWhatsappPhoneNumberId } from "@/services/store";
+import { applyPhoneContactSync, type PhoneContactSyncEntry } from "@/services/saved-contacts";
 
 /**
  * Webhook real da WhatsApp Business Cloud API (Meta). Enquanto
@@ -18,7 +19,8 @@ import { getStoreByWhatsappPhoneNumberId } from "@/services/store";
  *
  * Coexistência: além de `messages` (cliente → loja), chegam `message_echoes`
  * (lojista respondendo pelo app no celular), que pausam a Donna naquela
- * conversa. `history` e `smb_app_state_sync` são ignorados por enquanto.
+ * conversa. `smb_app_state_sync` (agenda do WhatsApp Business) alimenta a
+ * lista de contatos salvos. `history` é ignorado por enquanto.
  */
 
 // Meta chama esta rota com GET uma vez, na hora de configurar o webhook,
@@ -52,6 +54,9 @@ type MetaWebhookPayload = {
         // Coexistência (field "smb_message_echoes"): o que o lojista mandou
         // pelo app no celular. Aqui `from` é a loja e `to` é o cliente.
         message_echoes?: Array<{ to?: string; type?: string; text?: { body?: string } }>;
+        // Agenda do WhatsApp Business (field "smb_app_state_sync"): contato
+        // adicionado/editado/removido no app da loja.
+        state_sync?: PhoneContactSyncEntry[];
       };
     }>;
   }>;
@@ -123,6 +128,10 @@ export async function POST(request: NextRequest) {
 
           const contact = contacts.find((c) => c.wa_id === message.from);
           await handleIncomingMessage(storeId, message.from, text, contact?.profile?.name);
+        }
+
+        if (change.value?.state_sync?.length) {
+          await applyPhoneContactSync(storeId, change.value.state_sync);
         }
 
         // Lojista respondeu pelo celular → Donna pausa essa conversa.
