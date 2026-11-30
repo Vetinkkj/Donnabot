@@ -81,6 +81,14 @@ export function SavedContactsCard({ initial }: { initial: SavedContactsInfo }) {
         />
       </div>
 
+      {enabled && syncRequestedAt === null && (
+        <div role="alert" className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/[0.08] px-4 py-3 text-[13px] text-amber-200">
+          <strong className="font-semibold">Atenção: a agenda do WhatsApp ainda não foi importada.</strong> Por enquanto a Donna só
+          reconhece {counts.total === 1 ? "1 número salvo" : `${counts.total} números salvos`}. Os clientes que já estão na agenda do
+          celular vão ficar sem resposta até você clicar em <strong className="font-semibold">“Importar agenda do WhatsApp”</strong> abaixo.
+        </div>
+      )}
+
       <div className="mt-4 flex flex-col gap-3 rounded-xl bg-white/[0.03] px-4 py-3 text-[13px] text-zinc-400">
         <p>
           <span className="font-medium text-zinc-200">{counts.total} {counts.total === 1 ? "número salvo" : "números salvos"}</span>
