@@ -221,8 +221,9 @@ function editDistance(a: string, b: string): number {
 
 function maxTypos(token: string): number {
   if (/\d/.test(token)) return 0; // número de modelo tem que bater exato ("11" ≠ "12")
-  if (token.length >= 6) return 2;
-  if (token.length >= 4) return 1;
+  // Palavra curta não é corrigida: "fica" virava "faca" e listava faca.
+  if (token.length >= 7) return 2;
+  if (token.length >= 5) return 1;
   return 0;
 }
 
@@ -293,15 +294,28 @@ const GENERIC_WORDS = new Set([
   "troca", "trocar", "conserto", "consertar", "arrumar", "quebrou", "quebrada", "quebrado", "trincada",
   "trincou", "para", "mais", "menos", "melhor", "qualidade", "disponivel", "estoque", "hoje", "agora",
   "urgente", "ainda", "tambem", "aqui", "certo", "certinho", "tipo", "completa", "completo",
+  // conversa (sem peça nenhuma): "assim fica difícil de comprar", "vou levar aí pra testar"
+  "assim", "fica", "ficar", "dificil", "facil", "comprar", "compra", "vender", "atencao", "levar", "testar",
+  "teste", "amigo", "amiga", "desculpa", "tudo", "beleza", "nada", "olha", "foto", "imagem", "audio",
+  "video", "manda", "mandar", "ver", "verdade", "pode", "consegue", "seria", "sera", "entao", "sobre",
 ]);
 
 function partTypeGroup(token: string): string[] | undefined {
   return PART_TYPE_GROUPS.find((group) => group.some((word) => tokenMatches(token, new Set([word]))));
 }
 
-/** O token do cliente aparece no produto — direto, ou por um sinônimo do mesmo tipo de peça. */
+// Nomes da mesma marca: cliente diz "Galaxy A12", loja cadastra "SAMSUNG A12".
+// (Xiaomi/Redmi não: "Xiaomi 13" e "Redmi 13" são aparelhos diferentes.)
+const BRAND_GROUPS: string[][] = [
+  ["samsung", "galaxy"],
+  ["apple", "iphone"],
+];
+
+/** O token do cliente aparece no produto — direto, ou por um sinônimo do mesmo tipo de peça ou marca. */
 function tokenSatisfied(token: string, productTokens: Set<string>): boolean {
   if (tokenMatches(token, productTokens)) return true;
+  const brandGroup = BRAND_GROUPS.find((group) => group.includes(token));
+  if (brandGroup?.some((word) => productTokens.has(word))) return true;
   const group = partTypeGroup(token);
   return group ? group.some((word) => tokenMatches(word, productTokens)) : false;
 }
@@ -311,12 +325,22 @@ function tokenSatisfied(token: string, productTokens: Set<string>): boolean {
 // ("sem_aro"/"com_aro"), mantendo também a palavra solta ("aro").
 const FEATURE_WORDS = ["aro", "moldura", "chassi", "flex", "ci", "cola", "lente", "tampa", "botao", "biometria", "digital"];
 
+const GLUED_BRAND_REGEX = new RegExp(
+  `(^|[^a-z])(${["motorola", "moto", "iphone", "samsung", "galaxy", "redmi", "xiaomi", "poco", "realme", "infinix", "lenovo", "nokia", "asus", "oppo", "tecno", "lg"].join("|")})(?=[a-z]?\\d)`,
+  "g"
+);
+
 function tagFeatures(text: string): string {
   const features = FEATURE_WORDS.join("|");
   return text
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    // Marca grudada no modelo: "motog22" → "moto g22", "iphone11" → "iphone 11"
+    .replace(GLUED_BRAND_REGEX, "$1$2 ")
+    // Letra do modelo separada: "13 c" → "13c", "g 22" → "g22", "a 12" → "a12" ("11 e 12" fica)
+    .replace(/(\d)\s+([b-df-hj-np-tv-z])(?=[^a-z0-9]|$)/g, "$1$2")
+    .replace(/(^|[^a-z0-9])([a-df-hj-np-tv-z])\s+(\d{1,3})(?=[^a-z0-9]|$)/g, "$1$2$3")
     // "câmera frontal" é câmera, não tela — sem isso "frontal" casava com o sinônimo de tela
     .replace(/(^|[^a-z0-9])(?:camera|cam)\s+frontal(?=[^a-z0-9]|$)/g, "$1camera camera_frontal")
     .replace(/(^|[^a-z0-9])s\s*\/\s*([a-z]{2,})/g, "$1 sem_$2 $2 ")
@@ -353,6 +377,10 @@ type IndexedProduct = {
 export type ProductSearchResult =
   | { kind: "found"; product: SerializedProduct }
   | { kind: "ambiguous"; options: SerializedProduct[] }
+  /** Só conversa, sem nenhuma palavra de peça ou modelo. */
+  | { kind: "unclear" }
+  /** Pediu o tipo de peça sem o aparelho e há opções demais ("tem bateria?"). */
+  | { kind: "need_model"; partWords: string[] }
   /** Não tem a peça do modelo pedido, só de outra versão (pediu "iPhone 12", só tem "12 Pro Max"). */
   | { kind: "other_variant"; options: SerializedProduct[] }
   | { kind: "not_found" };
@@ -404,11 +432,23 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
     ...indexed.flatMap((item) => [...item.all]),
   ]);
 
-  const queryTokens = featureTokens(queryText).map((token) => (isFeatureToken(token) ? token : correctTypo(token, vocabulary)));
+  const queryTokens = featureTokens(queryText).map((token) =>
+    isFeatureToken(token) || GENERIC_WORDS.has(token) ? token : correctTypo(token, vocabulary)
+  );
   if (queryTokens.length === 0) return { kind: "not_found" };
 
-  // Palavra que descreve a peça mas não aparece em nenhum produto da loja → não temos.
+  const isIdentifier = (token: string) => /\d/.test(token) || identifierWords.has(token);
+  const isCategory = (token: string) => [...categoryWords].some((word) => tokenMatches(token, new Set([word])));
+
+  // Só conversa, nenhuma palavra de peça ou modelo ("assim fica difícil de
+  // comprar", "obrigada pela atenção") → não é busca.
   const catalogWords = new Set(indexed.flatMap((item) => [...item.all]));
+  const isProductWord = (token: string) =>
+    !GENERIC_WORDS.has(token) &&
+    (isIdentifier(token) || isFeatureToken(token) || partTypeGroup(token) !== undefined || tokenSatisfied(token, catalogWords));
+  if (!queryTokens.some(isProductWord)) return { kind: "unclear" };
+
+  // Palavra que descreve a peça mas não aparece em nenhum produto da loja → não temos.
   const unknownWords = queryTokens.filter(
     (token) =>
       token.length >= 4 &&
@@ -421,8 +461,6 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   );
   if (unknownWords.length > 0) return { kind: "not_found" };
 
-  const isIdentifier = (token: string) => /\d/.test(token) || identifierWords.has(token);
-  const isCategory = (token: string) => [...categoryWords].some((word) => tokenMatches(token, new Set([word])));
   // Tipos de peça citados: com um só, a peça tem que ser dele. Com mais de um
   // ("sensor da tela"), basta ser de um deles.
   const partTypeTokens = queryTokens.filter((token) => partTypeGroup(token) !== undefined);
@@ -476,6 +514,12 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   // Empate no topo = o cliente não disse o suficiente pra escolher ("bateria",
   // "tela de iphone" com vários modelos) → Donna pergunta em vez de chutar.
   const tied = candidates.filter(({ score }) => score === candidates[0].score);
+  // "tem bateria?" sem aparelho e muitas opções: perguntar o modelo em vez de
+  // listar 5 baterias quaisquer.
+  const saidModel = queryTokens.some((token) => isIdentifier(token));
+  if (!saidModel && tied.length > 5) {
+    return { kind: "need_model", partWords: partTypeWords(queryText) };
+  }
   if (tied.length > 1) {
     const options = tied
       .slice(0, 5)
@@ -485,6 +529,11 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   }
 
   return { kind: "found", product: serializeProduct(candidates[0].item.product) };
+}
+
+/** Palavras de tipo de peça no texto ("tem essa bateria" → ["bateria"]), para lembrar o que o cliente procura. */
+export function partTypeWords(text: string): string[] {
+  return featureTokens(text).filter((token) => partTypeGroup(token) !== undefined);
 }
 
 /** Busca só entre as opções que a Donna acabou de listar ("sem aro" depois de mostrar C/ARO e S/ARO). */

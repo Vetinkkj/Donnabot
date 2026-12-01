@@ -4,7 +4,14 @@ import { getAiProvider } from "@/services/ai";
 import type { ParsedMessage } from "@/services/ai";
 import { getWhatsAppProviderFor, type WhatsAppButton } from "@/services/whatsapp";
 import { isSavedContact } from "@/services/saved-contacts";
-import { getCategoryEmoji, getProduct, searchProduct, searchProductAmong, type SerializedProduct } from "@/services/stock";
+import {
+  getCategoryEmoji,
+  getProduct,
+  partTypeWords,
+  searchProduct,
+  searchProductAmong,
+  type SerializedProduct,
+} from "@/services/stock";
 import { cancelOrder, createOrderFromCart } from "@/services/orders";
 import { isStoreOperational, resolveStoreWhatsAppConfig } from "@/services/store";
 
@@ -20,6 +27,8 @@ type ConversationContext = {
   lastProduct?: { id: string; name: string; quantity: number };
   /** Opções da última lista "Temos algumas opções" — a próxima mensagem escolhe entre elas primeiro. */
   lastOptions?: string[];
+  /** Tipo de peça que o cliente está procurando ("bateria"), para a próxima mensagem só com o modelo ("Redmi 13C"). */
+  lastPartWords?: string[];
   cart?: CartItem[];
   pendingOrderId?: string;
 };
@@ -230,6 +239,18 @@ function notFoundReply(showStock: boolean) {
 const HUMAN_HANDOFF_REPLY =
   "Combinado! Vou te transferir para um atendente humano, só um instante 🙋‍♀️";
 
+// Foto, áudio, vídeo ou arquivo sem texto: o webhook manda um marcador assim.
+const MEDIA_MARKER = /^\[(foto|audio|áudio|video|vídeo|arquivo)\]$/i;
+const MEDIA_REPLY =
+  'Recebi! 🙂 Mas ainda não consigo ver fotos e vídeos nem ouvir áudios. Me escreve o nome da peça e o modelo do aparelho (ex.: "bateria Redmi 13C") que eu já te passo o valor.';
+
+function needModelReply(partWords: string[]): string {
+  const part = partWords[0];
+  return part
+    ? `Temos várias opções de ${part} 🙂 Para qual aparelho? Me diga a marca e o modelo (ex.: Redmi 13C, iPhone 11, Moto G22).`
+    : "Para qual aparelho? Me diga a marca e o modelo (ex.: Redmi 13C, iPhone 11, Moto G22).";
+}
+
 const FALLBACK_REPLY =
   'Não entendi muito bem 😅 Pode me dizer o nome da peça e o modelo do aparelho? Ou digite "atendente" para falar com alguém.';
 
@@ -313,7 +334,7 @@ function offerProduct(
 
   return {
     reply,
-    context: { ...context, lastProduct, lastOptions: undefined },
+    context: { ...context, lastProduct, lastOptions: undefined, lastPartWords: undefined },
     buttons: [lastProduct ? ADD_TO_CART_BUTTON : HUMAN_BUTTON],
     image,
   };
@@ -328,6 +349,10 @@ async function resolveReply(
   rawText: string
 ): Promise<ResolvedReply> {
   const context = readContext(conversationContext);
+
+  if (MEDIA_MARKER.test(rawText.trim())) {
+    return { reply: MEDIA_REPLY, context };
+  }
 
   // Respondeu a lista numerada ("2", "a segunda")? Antes do NLU decidir a
   // intenção — sozinho, "2" pareceria saudação.
@@ -444,14 +469,33 @@ async function resolveReply(
     if (searchText && context.lastOptions?.length) {
       result = await searchProductAmong(storeId, context.lastOptions, searchText);
     }
+    // "Tem essa bateria?" → "Redmi 13C": a 2ª mensagem só tem o aparelho;
+    // junta com o tipo de peça que o cliente já tinha dito.
+    const saidPartType = searchText ? partTypeWords(searchText).length > 0 : false;
+    if (result.kind === "not_found" && searchText && !saidPartType && context.lastPartWords?.length) {
+      const withPart = await searchProduct(storeId, `${context.lastPartWords.join(" ")} ${searchText}`);
+      if (withPart.kind !== "not_found" && withPart.kind !== "unclear") result = withPart;
+    }
     if (result.kind === "not_found" && searchText) {
       result = await searchProduct(storeId, searchText);
+    }
+    const partWordsNow = searchText && saidPartType ? partTypeWords(searchText) : context.lastPartWords;
+
+    if (result.kind === "unclear") {
+      return { reply: FALLBACK_REPLY, context };
+    }
+
+    if (result.kind === "need_model") {
+      return {
+        reply: needModelReply(result.partWords),
+        context: { ...context, lastProduct: undefined, lastOptions: undefined, lastPartWords: result.partWords },
+      };
     }
 
     if (result.kind === "not_found") {
       return {
         reply: notFoundReply(store.showStockQuantity),
-        context: { ...context, lastProduct: undefined, lastOptions: undefined },
+        context: { ...context, lastProduct: undefined, lastOptions: undefined, lastPartWords: undefined },
         buttons: [HUMAN_BUTTON],
       };
     }
@@ -462,7 +506,7 @@ async function resolveReply(
         result.options.length === 1 && only.stockQuantity > 0 ? { id: only.id, name: only.name, quantity: 1 } : undefined;
       return {
         reply: buildOtherVariantReply(result.options, store.showStockQuantity),
-        context: { ...context, lastProduct, lastOptions: result.options.map((option) => option.id) },
+        context: { ...context, lastProduct, lastOptions: result.options.map((option) => option.id), lastPartWords: partWordsNow },
         buttons: [lastProduct ? ADD_TO_CART_BUTTON : HUMAN_BUTTON],
       };
     }
@@ -470,7 +514,12 @@ async function resolveReply(
     if (result.kind === "ambiguous") {
       return {
         reply: buildAmbiguousReply(result.options, store.showStockQuantity),
-        context: { ...context, lastProduct: undefined, lastOptions: result.options.map((option) => option.id) },
+        context: {
+          ...context,
+          lastProduct: undefined,
+          lastOptions: result.options.map((option) => option.id),
+          lastPartWords: partWordsNow,
+        },
       };
     }
 
