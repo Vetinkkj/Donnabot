@@ -50,6 +50,9 @@ type MetaWebhookPayload = {
           text?: { body?: string };
           interactive?: { type?: string; button_reply?: { id?: string; title?: string } };
           button?: { text?: string; payload?: string };
+          image?: { caption?: string };
+          video?: { caption?: string };
+          document?: { caption?: string };
         }>;
         // Coexistência (field "smb_message_echoes"): o que o lojista mandou
         // pelo app no celular. Aqui `from` é a loja e `to` é o cliente.
@@ -70,12 +73,18 @@ type MetaIncomingMessage = NonNullable<
  * Texto que a Donna deve interpretar. Toque em botão de resposta rápida chega
  * como `interactive.button_reply` — usamos o `id`, que é a frase que o NLU já
  * entende (ex: "adicionar ao carrinho"); `button` é o equivalente vindo de
- * template. Outros tipos (áudio, imagem...) são ignorados.
+ * template. Foto/vídeo/arquivo usam a legenda; sem legenda (e áudio) viram um
+ * marcador ("[foto]") e a Donna pede para o cliente escrever. Figurinha,
+ * reação etc. são ignorados.
  */
 function extractMessageText(message: MetaIncomingMessage): string | undefined {
   if (message.type === "text") return message.text?.body;
   if (message.type === "interactive") return message.interactive?.button_reply?.id ?? message.interactive?.button_reply?.title;
   if (message.type === "button") return message.button?.payload ?? message.button?.text;
+  if (message.type === "image") return message.image?.caption?.trim() || "[foto]";
+  if (message.type === "video") return message.video?.caption?.trim() || "[vídeo]";
+  if (message.type === "document") return message.document?.caption?.trim() || "[arquivo]";
+  if (message.type === "audio") return "[áudio]";
   return undefined;
 }
 
