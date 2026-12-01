@@ -232,9 +232,6 @@ function buildPendingOrderHandoffReply(orderId: string): string {
   return `Seu pedido #${shortOrderId(orderId)} já está separado! Vou te passar para um atendente, que vai te enviar o link de pagamento 🙋‍♀️`;
 }
 
-function notFoundReply(showStock: boolean) {
-  return `Não encontrei essa peça${showStock ? " no nosso estoque" : ""} 😕.\nSe quiser, posso tentar localizar outro modelo ou você pode falar com um atendente.`;
-}
 
 const HUMAN_HANDOFF_REPLY =
   "Combinado! Vou te transferir para um atendente humano, só um instante 🙋‍♀️";
@@ -341,7 +338,7 @@ function offerProduct(
 }
 
 async function resolveReply(
-  store: { welcomeMessage: string; showStockQuantity: boolean },
+  store: { welcomeMessage: string; showStockQuantity: boolean; notFoundMessage: string },
   storeId: string,
   customerId: string,
   conversationContext: Prisma.JsonValue,
@@ -493,10 +490,11 @@ async function resolveReply(
     }
 
     if (result.kind === "not_found") {
+      // Não temos a peça: avisa e passa para a fila de atendimento.
       return {
-        reply: notFoundReply(store.showStockQuantity),
+        reply: store.notFoundMessage,
         context: { ...context, lastProduct: undefined, lastOptions: undefined, lastPartWords: undefined },
-        buttons: [HUMAN_BUTTON],
+        handoff: true,
       };
     }
 

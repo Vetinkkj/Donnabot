@@ -336,6 +336,9 @@ function tagFeatures(text: string): string {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    // Abreviações das lojas: "PW"/"PWR" = Power ("MOTO G8 PW", "g8pw", "G9 PWR")
+    .replace(/(\d)pwr?(?=[^a-z]|$)/g, "$1 power")
+    .replace(/(^|[^a-z0-9])pwr?(?=[^a-z]|$)/g, "$1power")
     // Marca grudada no modelo: "motog22" → "moto g22", "iphone11" → "iphone 11"
     .replace(GLUED_BRAND_REGEX, "$1$2 ")
     // Letra do modelo separada: "13 c" → "13c", "g 22" → "g22", "a 12" → "a12" ("11 e 12" fica)

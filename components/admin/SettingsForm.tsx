@@ -14,13 +14,14 @@ export type StoreSettings = {
   logoUrl: string | null;
   welcomeMessage: string;
   paymentMessage: string;
+  notFoundMessage: string;
   orderApprovedMessage: string;
   defaultMinStock: number;
   showStockQuantity: boolean;
 };
 
 type Values = Record<
-  "name" | "botName" | "phone" | "address" | "logoUrl" | "welcomeMessage" | "paymentMessage" | "orderApprovedMessage" | "defaultMinStock" | "showStockQuantity",
+  "name" | "botName" | "phone" | "address" | "logoUrl" | "welcomeMessage" | "paymentMessage" | "notFoundMessage" | "orderApprovedMessage" | "defaultMinStock" | "showStockQuantity",
   string
 >;
 
@@ -33,6 +34,7 @@ function toValues(data: StoreSettings): Values {
     logoUrl: data.logoUrl ?? "",
     welcomeMessage: data.welcomeMessage,
     paymentMessage: data.paymentMessage,
+    notFoundMessage: data.notFoundMessage,
     orderApprovedMessage: data.orderApprovedMessage,
     defaultMinStock: String(data.defaultMinStock),
     showStockQuantity: String(data.showStockQuantity),
@@ -160,6 +162,15 @@ export function StoreSettingsFields({
           onChange={(e) => update("welcomeMessage", e.target.value)}
           error={fieldErrors?.welcomeMessage}
           hint="Enviada quando o cliente manda a primeira mensagem."
+          rows={2}
+          required
+        />
+        <Textarea
+          label="Peça não encontrada"
+          value={values.notFoundMessage}
+          onChange={(e) => update("notFoundMessage", e.target.value)}
+          error={fieldErrors?.notFoundMessage}
+          hint="Enviada quando a loja não tem a peça pedida. Depois dela, a conversa vai para a fila de atendimento."
           rows={2}
           required
         />

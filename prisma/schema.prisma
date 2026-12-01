@@ -33,6 +33,9 @@ model Store {
   botName                String      @default("Dona")
   welcomeMessage         String      @default("Olá! 👋 Como posso ajudar?")
   paymentMessage         String      @default("Pagamento via PIX")
+  // Quando a peça não é encontrada: a Donna manda isto e passa a conversa
+  // para a fila de atendimento.
+  notFoundMessage        String      @default("Não temos essa peça no momento 😕, mas vou te passar para um atendente 🙋‍♀️")
   orderApprovedMessage   String      @default("✅ Pagamento confirmado! Obrigado pela compra.")
   defaultMinStock        Int         @default(2)
   // A Donna diz ao cliente quantas unidades tem em estoque. Desligado, ela só
