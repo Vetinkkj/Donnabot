@@ -270,7 +270,30 @@ const PART_TYPE_GROUPS: string[][] = [
   ["carregador", "fonte"],
   ["cabo"],
   ["fone"],
+  ["sensor", "proximidade"],
+  ["flex"],
+  ["botao", "botoes"],
+  ["microfone"],
+  ["vibracall", "vibra"],
+  ["carcaca", "chassi"],
+  ["gaveta", "bandeja"],
+  ["antena"],
+  ["placa"],
 ];
+
+// Palavras que o cliente usa sem descrever a peça. Fora delas, uma palavra que
+// não existe em nenhum produto da loja ("sensor" numa loja sem sensor) quer
+// dizer que não temos — e não que é para listar tudo do aparelho.
+const GENERIC_WORDS = new Set([
+  "preco", "precos", "valor", "valores", "barato", "barata", "baratinho", "quanto", "custa", "custo",
+  "original", "originais", "paralela", "paralelo", "nova", "novo", "novos", "novas", "boa", "bom", "boas",
+  "peca", "pecas", "aparelho", "celular", "telefone", "modelo", "linha", "unidade", "unidades",
+  "favor", "obrigado", "obrigada", "quero", "queria", "preciso", "precisava", "voces", "voce",
+  "algum", "alguma", "esse", "essa", "isso", "aquele", "aquela", "mesmo", "mesma", "outra", "outro",
+  "troca", "trocar", "conserto", "consertar", "arrumar", "quebrou", "quebrada", "quebrado", "trincada",
+  "trincou", "para", "mais", "menos", "melhor", "qualidade", "disponivel", "estoque", "hoje", "agora",
+  "urgente", "ainda", "tambem", "aqui", "certo", "certinho", "tipo", "completa", "completo",
+]);
 
 function partTypeGroup(token: string): string[] | undefined {
   return PART_TYPE_GROUPS.find((group) => group.some((word) => tokenMatches(token, new Set([word]))));
@@ -384,14 +407,36 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   const queryTokens = featureTokens(queryText).map((token) => (isFeatureToken(token) ? token : correctTypo(token, vocabulary)));
   if (queryTokens.length === 0) return { kind: "not_found" };
 
+  // Palavra que descreve a peça mas não aparece em nenhum produto da loja → não temos.
+  const catalogWords = new Set(indexed.flatMap((item) => [...item.all]));
+  const unknownWords = queryTokens.filter(
+    (token) =>
+      token.length >= 4 &&
+      !/\d/.test(token) &&
+      !isFeatureToken(token) &&
+      !VARIANT_WORDS.has(token) &&
+      !GENERIC_WORDS.has(token) &&
+      !KNOWN_BRANDS.includes(token) &&
+      !tokenSatisfied(token, catalogWords)
+  );
+  if (unknownWords.length > 0) return { kind: "not_found" };
+
   const isIdentifier = (token: string) => /\d/.test(token) || identifierWords.has(token);
   const isCategory = (token: string) => [...categoryWords].some((word) => tokenMatches(token, new Set([word])));
+  // Tipos de peça citados: com um só, a peça tem que ser dele. Com mais de um
+  // ("sensor da tela"), basta ser de um deles.
+  const partTypeTokens = queryTokens.filter((token) => partTypeGroup(token) !== undefined);
+  const distinctPartTypes = new Set(partTypeTokens.map((token) => partTypeGroup(token)));
+  const partTypeRequiredAll = distinctPartTypes.size <= 1;
   const required = queryTokens.filter(
-    (token) => isIdentifier(token) || isCategory(token) || partTypeGroup(token) !== undefined
+    (token) =>
+      isIdentifier(token) ||
+      (partTypeGroup(token) !== undefined ? partTypeRequiredAll : isCategory(token))
   );
 
   let candidates = indexed
     .filter((item) => required.every((token) => tokenSatisfied(token, item.identity)))
+    .filter((item) => partTypeRequiredAll || partTypeTokens.some((token) => tokenSatisfied(token, item.identity)))
     // pediu "sem aro" → nunca oferecer "com aro" (e vice-versa)
     .filter((item) => !queryTokens.some((token) => isFeatureToken(token) && item.identity.has(oppositeFeature(token))))
     .map((item) => ({ item, score: queryTokens.filter((token) => tokenSatisfied(token, item.all)).length }))
