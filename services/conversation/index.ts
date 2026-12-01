@@ -73,7 +73,12 @@ async function saveMessage(
  * Resposta sobre uma peça. Com `showStock` desligado (configuração da loja), a
  * Donna não fala nada de estoque: nem quantidade, nem a palavra "estoque".
  */
-function buildProductReply(product: SerializedProduct, requestedQuantity: number, showStock: boolean): string {
+function buildProductReply(
+  product: SerializedProduct,
+  requestedQuantity: number,
+  showStock: boolean,
+  showPrice: boolean
+): string {
   const emoji = getCategoryEmoji(product.categoryName);
 
   if (!showStock) {
@@ -83,7 +88,7 @@ function buildProductReply(product: SerializedProduct, requestedQuantity: number
     if (product.stockQuantity < requestedQuantity) {
       return [
         `${emoji} ${product.name}`,
-        `💰 ${currency.format(product.price)} cada`,
+        ...(showPrice ? [`💰 ${currency.format(product.price)} cada`] : []),
         "Para essa quantidade, um atendente confirma o pedido com você. Quer falar com um atendente?",
       ].join("\n");
     }
@@ -109,24 +114,31 @@ function buildProductReply(product: SerializedProduct, requestedQuantity: number
   const lines = ["Sim! Temos disponível:", `${emoji} ${product.name}`];
 
   if (requestedQuantity > 1) {
-    lines.push(`💰 ${currency.format(product.price)} cada`);
+    if (showPrice) lines.push(`💰 ${currency.format(product.price)} cada`);
     lines.push(`Quantidade: ${requestedQuantity}`);
-    lines.push(`💰 Total: ${currency.format(product.price * requestedQuantity)}`);
-  } else {
+    if (showPrice) lines.push(`💰 Total: ${currency.format(product.price * requestedQuantity)}`);
+  } else if (showPrice) {
     lines.push(`💰 ${currency.format(product.price)}`);
   }
 
   if (showStock) lines.push(`📦 Estoque: ${product.stockQuantity} unidades`);
-  lines.push('Para levar, toque em "Adicionar" 👇');
+  // Preço escondido (configuração da loja, pra concorrente não pesquisar): o
+  // atendente passa o valor.
+  lines.push(
+    showPrice
+      ? 'Para levar, toque em "Adicionar" 👇'
+      : 'O valor um atendente te passa 🙂 Para separar a peça, toque em "Adicionar" 👇'
+  );
 
   return lines.join("\n");
 }
 
 const NUMBER_EMOJI = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣"];
 
-function optionLine(option: SerializedProduct, index: number, showStock: boolean): string {
-  const stock = option.stockQuantity > 0 ? currency.format(option.price) : showStock ? "sem estoque" : "indisponível";
-  return `${NUMBER_EMOJI[index] ?? `${index + 1}.`} ${option.name} — ${stock}`;
+function optionLine(option: SerializedProduct, index: number, showStock: boolean, showPrice: boolean): string {
+  const number = NUMBER_EMOJI[index] ?? `${index + 1}.`;
+  if (option.stockQuantity <= 0) return `${number} ${option.name} — ${showStock ? "sem estoque" : "indisponível"}`;
+  return showPrice ? `${number} ${option.name} — ${currency.format(option.price)}` : `${number} ${option.name}`;
 }
 
 const ORDINALS = ["primeir", "segund", "terceir", "quart", "quint", "sext", "setim", "oitav", "non"];
@@ -162,9 +174,9 @@ function parseOptionChoice(text: string, optionCount: number): number | null {
 }
 
 /** Não tem para o modelo pedido, só para outra versão (ex: pediu iPhone 12, tem 12 Pro Max). */
-function buildOtherVariantReply(options: SerializedProduct[], showStock: boolean): string {
+function buildOtherVariantReply(options: SerializedProduct[], showStock: boolean, showPrice: boolean): string {
   const lines = ["Não encontrei para exatamente esse modelo 😕, mas temos para outra versão:"];
-  options.forEach((option, index) => lines.push(optionLine(option, index, showStock)));
+  options.forEach((option, index) => lines.push(optionLine(option, index, showStock, showPrice)));
   const single = options.length === 1 && options[0].stockQuantity > 0;
   lines.push(
     single
@@ -175,9 +187,9 @@ function buildOtherVariantReply(options: SerializedProduct[], showStock: boolean
 }
 
 /** Vários produtos servem pro que o cliente disse — lista e pergunta o modelo em vez de chutar. */
-function buildAmbiguousReply(options: SerializedProduct[], showStock: boolean): string {
+function buildAmbiguousReply(options: SerializedProduct[], showStock: boolean, showPrice: boolean): string {
   const lines = ["Temos algumas opções 🙂"];
-  options.forEach((option, index) => lines.push(optionLine(option, index, showStock)));
+  options.forEach((option, index) => lines.push(optionLine(option, index, showStock, showPrice)));
   lines.push("Qual delas você quer? Responda com o número da opção 🙂 Se for para outro aparelho, me diga o modelo.");
   return lines.join("\n");
 }
@@ -195,14 +207,18 @@ function addToCart(cart: CartItem[], item: CartItem): CartItem[] {
   return updated;
 }
 
-function buildCartReply(cart: CartItem[]): string {
+function buildCartReply(cart: CartItem[], showPrice: boolean): string {
   const lines = ["🛒 Seu carrinho:"];
   for (const item of cart) {
     const emoji = getCategoryEmoji(item.categoryName);
     const subtotal = item.unitPrice * item.quantity;
-    lines.push(`${emoji} ${item.name} — ${item.quantity}x ${currency.format(item.unitPrice)} = ${currency.format(subtotal)}`);
+    lines.push(
+      showPrice
+        ? `${emoji} ${item.name} — ${item.quantity}x ${currency.format(item.unitPrice)} = ${currency.format(subtotal)}`
+        : `${emoji} ${item.name} — ${item.quantity}x`
+    );
   }
-  lines.push(`💰 Total: ${currency.format(cartTotal(cart))}`);
+  if (showPrice) lines.push(`💰 Total: ${currency.format(cartTotal(cart))}`);
   lines.push('Quer mais alguma peça? É só me dizer qual. Para fechar a compra, toque em "Finalizar carrinho" 👇');
   return lines.join("\n");
 }
@@ -217,14 +233,18 @@ function shortOrderId(orderId: string): string {
  * link de pagamento. O resumo fica salvo no histórico, então o atendente vê
  * o pedido ao abrir a conversa no painel.
  */
-function buildCheckoutHandoffReply(cart: CartItem[], orderId: string, total: number): string {
+function buildCheckoutHandoffReply(cart: CartItem[], orderId: string, total: number, showPrice: boolean): string {
   const lines = [`Perfeito! Seu pedido #${shortOrderId(orderId)} ficou:`];
   for (const item of cart) {
     const emoji = getCategoryEmoji(item.categoryName);
     lines.push(`${emoji} ${item.name} — Quantidade: ${item.quantity}`);
   }
-  lines.push(`💰 Total: ${currency.format(total)}`);
-  lines.push("Vou te transferir para um atendente, que já vai te enviar o link de pagamento 🙋‍♀️");
+  if (showPrice) {
+    lines.push(`💰 Total: ${currency.format(total)}`);
+    lines.push("Vou te transferir para um atendente, que já vai te enviar o link de pagamento 🙋‍♀️");
+  } else {
+    lines.push("Vou te transferir para um atendente, que já vai te passar o valor e o link de pagamento 🙋‍♀️");
+  }
   return lines.join("\n");
 }
 
@@ -285,7 +305,12 @@ async function isOrderStillPending(storeId: string, orderId: string): Promise<bo
   return order?.status === "PENDING";
 }
 
-async function addLastProductToCart(storeId: string, context: ConversationContext, showStock: boolean): Promise<ResolvedReply> {
+async function addLastProductToCart(
+  storeId: string,
+  context: ConversationContext,
+  showStock: boolean,
+  showPrice: boolean
+): Promise<ResolvedReply> {
   const lastProduct = context.lastProduct!;
   const fresh = await getProduct(storeId, lastProduct.id);
   if (!fresh || fresh.stockQuantity <= 0) {
@@ -307,7 +332,7 @@ async function addLastProductToCart(storeId: string, context: ConversationContex
   });
 
   return {
-    reply: `✅ Adicionado ao carrinho!\n${buildCartReply(cart)}`,
+    reply: `✅ Adicionado ao carrinho!\n${buildCartReply(cart, showPrice)}`,
     context: { ...context, cart, lastProduct: undefined },
     buttons: [CHECKOUT_BUTTON],
   };
@@ -315,12 +340,12 @@ async function addLastProductToCart(storeId: string, context: ConversationContex
 
 /** Resposta de uma peça específica (achada pela busca ou escolhida pelo número da lista). */
 function offerProduct(
-  store: { showStockQuantity: boolean },
+  store: { showStockQuantity: boolean; showPrices: boolean },
   context: ConversationContext,
   product: SerializedProduct,
   quantity: number
 ): ResolvedReply {
-  const reply = buildProductReply(product, quantity, store.showStockQuantity);
+  const reply = buildProductReply(product, quantity, store.showStockQuantity, store.showPrices);
   const offeredQuantity = Math.min(quantity, product.stockQuantity);
   // Estoque escondido e pedido maior que o estoque: não oferece "Adicionar" com
   // menos unidades (o carrinho revelaria a quantidade) — passa para um atendente.
@@ -329,7 +354,7 @@ function offerProduct(
 
   const image =
     lastProduct && product.imageUrl
-      ? { url: product.imageUrl, caption: `${product.name} — ${currency.format(product.price)}` }
+      ? { url: product.imageUrl, caption: store.showPrices ? `${product.name} — ${currency.format(product.price)}` : product.name }
       : undefined;
 
   return {
@@ -341,7 +366,7 @@ function offerProduct(
 }
 
 async function resolveReply(
-  store: { welcomeMessage: string; showStockQuantity: boolean },
+  store: { welcomeMessage: string; showStockQuantity: boolean; showPrices: boolean },
   storeId: string,
   customerId: string,
   conversationContext: Prisma.JsonValue,
@@ -386,14 +411,14 @@ async function resolveReply(
   }
 
   if (parsed.intent === "add_to_cart") {
-    if (context.lastProduct) return addLastProductToCart(storeId, context, store.showStockQuantity);
+    if (context.lastProduct) return addLastProductToCart(storeId, context, store.showStockQuantity, store.showPrices);
     return { reply: NOTHING_TO_ADD_REPLY, context };
   }
 
   if (parsed.intent === "view_cart") {
     const cart = context.cart ?? [];
     if (cart.length === 0) return { reply: EMPTY_CART_REPLY, context };
-    return { reply: buildCartReply(cart), context, buttons: [CHECKOUT_BUTTON] };
+    return { reply: buildCartReply(cart, store.showPrices), context, buttons: [CHECKOUT_BUTTON] };
   }
 
   if (parsed.intent === "checkout") {
@@ -432,7 +457,7 @@ async function resolveReply(
       return { reply: lines.join("\n"), context };
     }
 
-    const reply = buildCheckoutHandoffReply(cart, order.id, Number(order.total));
+    const reply = buildCheckoutHandoffReply(cart, order.id, Number(order.total), store.showPrices);
     return {
       reply,
       context: { ...context, cart: undefined, lastProduct: undefined, pendingOrderId: order.id },
@@ -446,7 +471,7 @@ async function resolveReply(
 
   if (parsed.intent === "affirmative") {
     // "sim" depois de uma peça oferecida continua funcionando como "adicionar ao carrinho".
-    if (context.lastProduct) return addLastProductToCart(storeId, context, store.showStockQuantity);
+    if (context.lastProduct) return addLastProductToCart(storeId, context, store.showStockQuantity, store.showPrices);
 
     if (context.pendingOrderId) {
       if (await isOrderStillPending(storeId, context.pendingOrderId)) {
@@ -505,7 +530,7 @@ async function resolveReply(
       const lastProduct =
         result.options.length === 1 && only.stockQuantity > 0 ? { id: only.id, name: only.name, quantity: 1 } : undefined;
       return {
-        reply: buildOtherVariantReply(result.options, store.showStockQuantity),
+        reply: buildOtherVariantReply(result.options, store.showStockQuantity, store.showPrices),
         context: { ...context, lastProduct, lastOptions: result.options.map((option) => option.id), lastPartWords: partWordsNow },
         buttons: [lastProduct ? ADD_TO_CART_BUTTON : HUMAN_BUTTON],
       };
@@ -513,7 +538,7 @@ async function resolveReply(
 
     if (result.kind === "ambiguous") {
       return {
-        reply: buildAmbiguousReply(result.options, store.showStockQuantity),
+        reply: buildAmbiguousReply(result.options, store.showStockQuantity, store.showPrices),
         context: {
           ...context,
           lastProduct: undefined,

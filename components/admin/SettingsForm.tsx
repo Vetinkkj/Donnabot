@@ -17,10 +17,11 @@ export type StoreSettings = {
   orderApprovedMessage: string;
   defaultMinStock: number;
   showStockQuantity: boolean;
+  showPrices: boolean;
 };
 
 type Values = Record<
-  "name" | "botName" | "phone" | "address" | "logoUrl" | "welcomeMessage" | "paymentMessage" | "orderApprovedMessage" | "defaultMinStock" | "showStockQuantity",
+  "name" | "botName" | "phone" | "address" | "logoUrl" | "welcomeMessage" | "paymentMessage" | "orderApprovedMessage" | "defaultMinStock" | "showStockQuantity" | "showPrices",
   string
 >;
 
@@ -36,6 +37,7 @@ function toValues(data: StoreSettings): Values {
     orderApprovedMessage: data.orderApprovedMessage,
     defaultMinStock: String(data.defaultMinStock),
     showStockQuantity: String(data.showStockQuantity),
+    showPrices: String(data.showPrices),
   };
 }
 
@@ -149,6 +151,21 @@ export function StoreSettingsFields({
             checked={values.showStockQuantity === "true"}
             onChange={(checked) => update("showStockQuantity", String(checked))}
             label="Mostrar a quantidade em estoque para o cliente"
+          />
+        </div>
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <p id="show-prices-label" className="text-sm font-medium text-zinc-200">Mostrar o preço das peças</p>
+            <p className="mt-0.5 text-[13px] text-zinc-500">
+              {values.showPrices === "true"
+                ? "Ligado: a Donna diz o valor de cada peça (ex.: “FRONTAL IPHONE 11 — R$ 75,00”)."
+                : "Desligado: a Donna só diz qual peça tem, sem o valor. O cliente pode separar a peça, e o atendente passa o preço — assim concorrente não pesquisa seus preços pelo WhatsApp."}
+            </p>
+          </div>
+          <Switch
+            checked={values.showPrices === "true"}
+            onChange={(checked) => update("showPrices", String(checked))}
+            label="Mostrar o preço das peças para o cliente"
           />
         </div>
       </SettingsSection>

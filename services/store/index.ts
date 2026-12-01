@@ -126,6 +126,7 @@ export async function updateStoreSettings(storeId: string, input: StoreSettingsI
       orderApprovedMessage: input.orderApprovedMessage,
       defaultMinStock: input.defaultMinStock,
       ...(input.showStockQuantity !== undefined ? { showStockQuantity: input.showStockQuantity } : {}),
+      ...(input.showPrices !== undefined ? { showPrices: input.showPrices } : {}),
     },
   });
 }

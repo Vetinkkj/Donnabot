@@ -14,6 +14,9 @@ export const storeSettingsSchema = z.object({
   showStockQuantity: z
     .union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")])
     .optional(),
+  showPrices: z
+    .union([z.boolean(), z.enum(["true", "false"]).transform((v) => v === "true")])
+    .optional(),
 });
 
 export type StoreSettingsInput = z.infer<typeof storeSettingsSchema>;

@@ -38,6 +38,9 @@ model Store {
   // A Donna diz ao cliente quantas unidades tem em estoque. Desligado, ela só
   // diz se tem ou não (a quantidade fica só no painel).
   showStockQuantity      Boolean     @default(true)
+  // A Donna diz o preço das peças. Desligado, ela só diz qual peça tem e o
+  // atendente passa o valor (pra concorrente não pesquisar preço pelo WhatsApp).
+  showPrices             Boolean     @default(true)
   // Pausa geral (Configurações → Donna): a Donna não responde nenhum cliente;
   // as mensagens continuam chegando no Atendimento para a equipe.
   botPaused              Boolean     @default(false)

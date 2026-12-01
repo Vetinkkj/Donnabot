@@ -33,6 +33,7 @@ export default async function SettingsPage() {
         orderApprovedMessage: store.orderApprovedMessage,
         defaultMinStock: store.defaultMinStock,
         showStockQuantity: store.showStockQuantity,
+        showPrices: store.showPrices,
       }}
       botPaused={store.botPaused}
       savedContacts={{
