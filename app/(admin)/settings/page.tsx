@@ -34,6 +34,10 @@ export default async function SettingsPage() {
         orderApprovedMessage: store.orderApprovedMessage,
         defaultMinStock: store.defaultMinStock,
         showStockQuantity: store.showStockQuantity,
+        pixKeyType: store.pixKeyType ?? "",
+        pixKey: store.pixKey ?? "",
+        pixMerchantName: store.pixMerchantName ?? store.name,
+        pixCity: store.pixCity ?? "",
       }}
       botPaused={store.botPaused}
       savedContacts={{

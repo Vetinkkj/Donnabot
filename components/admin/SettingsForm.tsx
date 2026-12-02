@@ -3,7 +3,8 @@
 import { FormEvent, useEffect, useState, type ReactNode } from "react";
 import { Bot, Store } from "lucide-react";
 import { Button } from "@/components/ui/Button";
-import { Input, Textarea } from "@/components/ui/Input";
+import { Input, Textarea, fieldClass } from "@/components/ui/Input";
+import { PIX_KEY_TYPES, PIX_KEY_TYPE_LABELS } from "@/lib/pix";
 import { StatusMessage, Switch } from "@/components/admin/page-ui";
 
 export type StoreSettings = {
@@ -18,10 +19,14 @@ export type StoreSettings = {
   orderApprovedMessage: string;
   defaultMinStock: number;
   showStockQuantity: boolean;
+  pixKeyType: string;
+  pixKey: string;
+  pixMerchantName: string;
+  pixCity: string;
 };
 
 type Values = Record<
-  "name" | "botName" | "phone" | "address" | "logoUrl" | "welcomeMessage" | "paymentMessage" | "notFoundMessage" | "orderApprovedMessage" | "defaultMinStock" | "showStockQuantity",
+  "name" | "botName" | "phone" | "address" | "logoUrl" | "welcomeMessage" | "paymentMessage" | "notFoundMessage" | "orderApprovedMessage" | "defaultMinStock" | "showStockQuantity" | "pixKeyType" | "pixKey" | "pixMerchantName" | "pixCity",
   string
 >;
 
@@ -38,6 +43,10 @@ function toValues(data: StoreSettings): Values {
     orderApprovedMessage: data.orderApprovedMessage,
     defaultMinStock: String(data.defaultMinStock),
     showStockQuantity: String(data.showStockQuantity),
+    pixKeyType: data.pixKeyType,
+    pixKey: data.pixKey,
+    pixMerchantName: data.pixMerchantName,
+    pixCity: data.pixCity,
   };
 }
 
@@ -151,6 +160,54 @@ export function StoreSettingsFields({
             checked={values.showStockQuantity === "true"}
             onChange={(checked) => update("showStockQuantity", String(checked))}
             label="Mostrar a quantidade em estoque para o cliente"
+          />
+        </div>
+      </SettingsSection>
+
+      <SettingsSection
+        title="Pix no fechamento do pedido"
+        description="Com uma chave cadastrada, ao fechar o pedido a Donna manda o QR Code e o “Pix copia e cola” já com o valor. O dinheiro cai direto na sua conta; um atendente confirma o pagamento pelo comprovante."
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="pix-key-type" className="text-[13px] font-medium text-zinc-300">
+              Tipo da chave
+            </label>
+            <select
+              id="pix-key-type"
+              value={values.pixKeyType}
+              onChange={(e) => update("pixKeyType", e.target.value)}
+              className={fieldClass}
+              aria-invalid={fieldErrors?.pixKeyType ? true : undefined}
+            >
+              <option value="">Escolha…</option>
+              {PIX_KEY_TYPES.map((type) => (
+                <option key={type} value={type}>
+                  {PIX_KEY_TYPE_LABELS[type]}
+                </option>
+              ))}
+            </select>
+            {fieldErrors?.pixKeyType && <span className="text-xs text-red-400">{fieldErrors.pixKeyType}</span>}
+          </div>
+          <Input
+            label="Chave Pix"
+            value={values.pixKey}
+            onChange={(e) => update("pixKey", e.target.value)}
+            error={fieldErrors?.pixKey}
+            hint="Deixe em branco para não usar Pix (o atendente manda o pagamento)."
+          />
+          <Input
+            label="Nome de quem recebe"
+            value={values.pixMerchantName}
+            onChange={(e) => update("pixMerchantName", e.target.value)}
+            error={fieldErrors?.pixMerchantName}
+            hint="Aparece no app do banco do cliente na hora de pagar."
+          />
+          <Input
+            label="Cidade"
+            value={values.pixCity}
+            onChange={(e) => update("pixCity", e.target.value)}
+            error={fieldErrors?.pixCity}
           />
         </div>
       </SettingsSection>

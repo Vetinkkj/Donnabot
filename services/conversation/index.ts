@@ -4,6 +4,7 @@ import { getAiProvider } from "@/services/ai";
 import type { ParsedMessage } from "@/services/ai";
 import { getWhatsAppProviderFor, type WhatsAppButton } from "@/services/whatsapp";
 import { isSavedContact } from "@/services/saved-contacts";
+import { createStaticPixPayment, storeHasPix, type StorePixConfig } from "@/services/payment/pix-static";
 import {
   getCategoryEmoji,
   getProduct,
@@ -228,6 +229,23 @@ function buildCheckoutHandoffReply(cart: CartItem[], orderId: string, total: num
   return lines.join("\n");
 }
 
+/** Fechamento com Pix da loja: resumo + instruções; o QR vai como imagem e o código numa mensagem só dele. */
+function buildPixCheckoutReply(cart: CartItem[], orderId: string, total: number, hasQrImage: boolean): string {
+  const lines = [`Perfeito! Seu pedido #${shortOrderId(orderId)} ficou:`];
+  for (const item of cart) {
+    const emoji = getCategoryEmoji(item.categoryName);
+    lines.push(`${emoji} ${item.name} — Quantidade: ${item.quantity}`);
+  }
+  lines.push(`💰 Total: ${currency.format(total)}`);
+  lines.push(
+    hasQrImage
+      ? "💠 Para pagar com Pix, leia o QR Code acima ou copie o código que vou mandar logo abaixo 👇"
+      : "💠 Para pagar com Pix, copie o código que vou mandar logo abaixo e cole no app do seu banco (Pix copia e cola) 👇"
+  );
+  lines.push("Depois de pagar, manda o comprovante aqui que um atendente confirma o seu pedido 🙋‍♀️");
+  return lines.join("\n");
+}
+
 function buildPendingOrderHandoffReply(orderId: string): string {
   return `Seu pedido #${shortOrderId(orderId)} já está separado! Vou te passar para um atendente, que vai te enviar o link de pagamento 🙋‍♀️`;
 }
@@ -274,6 +292,8 @@ type ResolvedReply = {
   buttons?: WhatsAppButton[];
   /** Foto da peça (Produto → "URL da imagem"), enviada antes do texto. */
   image?: { url: string; caption: string };
+  /** Mensagens enviadas logo depois da resposta (ex.: o Pix copia e cola, sozinho, para o cliente copiar). */
+  followUps?: string[];
 };
 
 /** Pedido do contexto ainda aguardando pagamento? (pode ter sido pago/cancelado pelo atendente no painel) */
@@ -338,7 +358,7 @@ function offerProduct(
 }
 
 async function resolveReply(
-  store: { welcomeMessage: string; showStockQuantity: boolean; notFoundMessage: string },
+  store: { welcomeMessage: string; showStockQuantity: boolean; notFoundMessage: string } & StorePixConfig,
   storeId: string,
   customerId: string,
   conversationContext: Prisma.JsonValue,
@@ -429,7 +449,21 @@ async function resolveReply(
       return { reply: lines.join("\n"), context };
     }
 
-    const reply = buildCheckoutHandoffReply(cart, order.id, Number(order.total));
+    const total = Number(order.total);
+    if (storeHasPix(store)) {
+      const pix = await createStaticPixPayment(store, order.id, total);
+      if (pix) {
+        return {
+          reply: buildPixCheckoutReply(cart, order.id, total, pix.qrImageUrl !== null),
+          image: pix.qrImageUrl ? { url: pix.qrImageUrl, caption: `QR Code Pix — ${currency.format(total)}` } : undefined,
+          followUps: [pix.copyPasteCode],
+          context: { ...context, cart: undefined, lastProduct: undefined, pendingOrderId: order.id },
+          handoff: true,
+        };
+      }
+    }
+
+    const reply = buildCheckoutHandoffReply(cart, order.id, total);
     return {
       reply,
       context: { ...context, cart: undefined, lastProduct: undefined, pendingOrderId: order.id },
@@ -610,7 +644,7 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
   const parsed = await ai.parseMessage(text);
 
   const resolved = await resolveReply(store, storeId, customer.id, conversation.context, parsed, text);
-  const { context, handoff, buttons, image } = resolved;
+  const { context, handoff, buttons, image, followUps } = resolved;
   const reply = resumedAfterTimeout ? `${RESUMED_AFTER_TIMEOUT_PREFIX}\n\n${resolved.reply}` : resolved.reply;
 
   if (image) await saveMessage(conversation.id, "OUT", `📷 ${image.caption}\n${image.url}`, "IMAGE");
@@ -619,6 +653,7 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
   } else {
     await saveMessage(conversation.id, "OUT", reply);
   }
+  for (const followUp of followUps ?? []) await saveMessage(conversation.id, "OUT", followUp);
 
   const newStatus = handoff ? "WAITING_HUMAN" : conversation.status;
   await db.conversation.update({
@@ -645,6 +680,7 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
     await whatsapp.sendText(phone, reply);
     await whatsapp.sendButtons(phone, "Escolha uma opção 👇", buttons);
   }
+  for (const followUp of followUps ?? []) await whatsapp.sendText(phone, followUp);
 
   return { reply, conversationId: conversation.id, status: newStatus };
 }
