@@ -20,6 +20,7 @@ export function paymentMethodLabel(provider: string | null | undefined) {
   if (!provider) return null;
   if (provider === "manual") return "Confirmado manualmente";
   if (provider === "mock") return "PIX (simulado)";
+  if (provider === "pix") return "PIX na chave da loja";
   const names: Record<string, string> = {
     mercadopago: "Mercado Pago",
     asaas: "Asaas",

@@ -33,11 +33,20 @@ model Store {
   botName                String      @default("Dona")
   welcomeMessage         String      @default("Olá! 👋 Como posso ajudar?")
   paymentMessage         String      @default("Pagamento via PIX")
+  // Quando a peça não é encontrada: a Donna manda isto e passa a conversa
+  // para a fila de atendimento.
+  notFoundMessage        String      @default("Não temos essa peça no momento 😕, mas vou te passar para um atendente 🙋‍♀️")
   orderApprovedMessage   String      @default("✅ Pagamento confirmado! Obrigado pela compra.")
   defaultMinStock        Int         @default(2)
   // A Donna diz ao cliente quantas unidades tem em estoque. Desligado, ela só
   // diz se tem ou não (a quantidade fica só no painel).
   showStockQuantity      Boolean     @default(true)
+  // Pix da loja: ao fechar o pedido a Donna manda o QR Code e o "copia e cola"
+  // com o valor (BR Code estático). Sem chave, o atendente manda o pagamento.
+  pixKeyType             String?     // "cpf_cnpj" | "phone" | "email" | "random"
+  pixKey                 String?     // já no formato do Pix (normalizePixKey)
+  pixMerchantName        String?
+  pixCity                String?
   // Pausa geral (Configurações → Donna): a Donna não responde nenhum cliente;
   // as mensagens continuam chegando no Atendimento para a equipe.
   botPaused              Boolean     @default(false)

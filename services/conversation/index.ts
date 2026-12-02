@@ -5,6 +5,15 @@ import type { ParsedMessage } from "@/services/ai";
 import { getWhatsAppProviderFor, type WhatsAppButton } from "@/services/whatsapp";
 import { isSavedContact } from "@/services/saved-contacts";
 import {
+  createStaticPixPayment,
+  findPendingOrderPix,
+  pixKeyTypeLabel,
+  storeHasPix,
+  storePixQrUrl,
+  type StorePixConfig,
+} from "@/services/payment/pix-static";
+import { normalizeText } from "@/lib/text";
+import {
   getCategoryEmoji,
   getProduct,
   partTypeWords,
@@ -228,13 +237,27 @@ function buildCheckoutHandoffReply(cart: CartItem[], orderId: string, total: num
   return lines.join("\n");
 }
 
+/** Fechamento com Pix da loja: resumo + instruções; o QR vai como imagem e o código numa mensagem só dele. */
+function buildPixCheckoutReply(cart: CartItem[], orderId: string, total: number, hasQrImage: boolean): string {
+  const lines = [`Perfeito! Seu pedido #${shortOrderId(orderId)} ficou:`];
+  for (const item of cart) {
+    const emoji = getCategoryEmoji(item.categoryName);
+    lines.push(`${emoji} ${item.name} — Quantidade: ${item.quantity}`);
+  }
+  lines.push(`💰 Total: ${currency.format(total)}`);
+  lines.push(
+    hasQrImage
+      ? "💠 Para pagar com Pix, leia o QR Code acima ou copie o código que vou mandar logo abaixo 👇"
+      : "💠 Para pagar com Pix, copie o código que vou mandar logo abaixo e cole no app do seu banco (Pix copia e cola) 👇"
+  );
+  lines.push("Depois de pagar, manda o comprovante aqui que um atendente confirma o seu pedido 🙋‍♀️");
+  return lines.join("\n");
+}
+
 function buildPendingOrderHandoffReply(orderId: string): string {
   return `Seu pedido #${shortOrderId(orderId)} já está separado! Vou te passar para um atendente, que vai te enviar o link de pagamento 🙋‍♀️`;
 }
 
-function notFoundReply(showStock: boolean) {
-  return `Não encontrei essa peça${showStock ? " no nosso estoque" : ""} 😕.\nSe quiser, posso tentar localizar outro modelo ou você pode falar com um atendente.`;
-}
 
 const HUMAN_HANDOFF_REPLY =
   "Combinado! Vou te transferir para um atendente humano, só um instante 🙋‍♀️";
@@ -243,6 +266,24 @@ const HUMAN_HANDOFF_REPLY =
 const MEDIA_MARKER = /^\[(foto|audio|áudio|video|vídeo|arquivo)\]$/i;
 const MEDIA_REPLY =
   'Recebi! 🙂 Mas ainda não consigo ver fotos e vídeos nem ouvir áudios. Me escreve o nome da peça e o modelo do aparelho (ex.: "bateria Redmi 13C") que eu já te passo o valor.';
+
+// Ferramenta "chave" (de fenda, Philips...) não é pedido de chave Pix.
+const TOOL_KEY = /\bchaves?\s+(?:de\s+)?(?:fenda|philips|phillips|torx|allen|pentalobe|estrela|tri|y|precisao|magnetica|boca|abertura|teste)\b/;
+const PIX_REQUEST_PATTERNS = [
+  /\bpix\b/,
+  /\b(?:sua|seu|tua|a|qual|manda|mande|envia|envie|passa|passe|me da|me de)\s+(?:a\s+|sua\s+)?chave\b/,
+  /\bchave\s+(?:de\s+)?(?:voces|vcs|vc|voce|da loja|pra pagar|para pagar|pagamento)\b/,
+  /\bdados\s+(?:bancarios|pra pagar|para pagar|para pagamento|do pagamento|de pagamento)\b/,
+  /\bcomo\s+(?:eu\s+)?(?:faco|faz|posso)\s+(?:pra|para)\s+pagar\b/,
+  /\bcomo\s+(?:eu\s+)?pago\b/,
+];
+
+/** Cliente pediu o Pix/a chave da loja ("me envia o pix de vocês", "me manda sua chave"). */
+function isPixRequest(text: string): boolean {
+  const normalized = normalizeText(text);
+  if (TOOL_KEY.test(normalized) && !/\bpix\b/.test(normalized)) return false;
+  return PIX_REQUEST_PATTERNS.some((pattern) => pattern.test(normalized));
+}
 
 function needModelReply(partWords: string[]): string {
   const part = partWords[0];
@@ -277,6 +318,8 @@ type ResolvedReply = {
   buttons?: WhatsAppButton[];
   /** Foto da peça (Produto → "URL da imagem"), enviada antes do texto. */
   image?: { url: string; caption: string };
+  /** Mensagens enviadas logo depois da resposta (ex.: o Pix copia e cola, sozinho, para o cliente copiar). */
+  followUps?: string[];
 };
 
 /** Pedido do contexto ainda aguardando pagamento? (pode ter sido pago/cancelado pelo atendente no painel) */
@@ -340,8 +383,50 @@ function offerProduct(
   };
 }
 
+/** "Me manda o pix": Pix do pedido pendente (com valor), senão a chave da loja; sem Pix, atendente. */
+async function pixRequestReply(store: StorePixConfig, storeId: string, context: ConversationContext): Promise<ResolvedReply> {
+  if (context.pendingOrderId) {
+    const pending = await findPendingOrderPix(context.pendingOrderId);
+    if (pending) {
+      return {
+        reply: [
+          `Claro! Aqui está o Pix do seu pedido #${shortOrderId(context.pendingOrderId)} — ${currency.format(pending.amount)} 💠`,
+          pending.qrImageUrl ? "Leia o QR Code acima ou copie o código logo abaixo 👇" : "Copie o código logo abaixo e cole no app do seu banco 👇",
+          "Depois de pagar, manda o comprovante aqui 🙂",
+        ].join("\n"),
+        image: pending.qrImageUrl ? { url: pending.qrImageUrl, caption: `QR Code Pix — ${currency.format(pending.amount)}` } : undefined,
+        followUps: [pending.copyPasteCode],
+        context,
+      };
+    }
+  }
+
+  if (!storeHasPix(store)) {
+    return {
+      reply: "O pagamento é combinado com um atendente 🙂 Vou te passar para ele, só um instante 🙋‍♀️",
+      context,
+      handoff: true,
+    };
+  }
+
+  const qrUrl = storePixQrUrl(storeId);
+  return {
+    reply: [
+      `Claro! Nossa chave Pix (${pixKeyTypeLabel(store).toLowerCase()}) vai logo abaixo 👇`,
+      `Recebedor: ${store.pixMerchantName}`,
+      qrUrl ? "Se preferir, é só ler o QR Code acima e digitar o valor no app do banco." : "",
+      "Depois de pagar, manda o comprovante aqui 🙂",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    image: qrUrl ? { url: qrUrl, caption: `Pix — ${store.pixMerchantName}` } : undefined,
+    followUps: [store.pixKey!],
+    context,
+  };
+}
+
 async function resolveReply(
-  store: { welcomeMessage: string; showStockQuantity: boolean },
+  store: { welcomeMessage: string; showStockQuantity: boolean; notFoundMessage: string } & StorePixConfig,
   storeId: string,
   customerId: string,
   conversationContext: Prisma.JsonValue,
@@ -352,6 +437,10 @@ async function resolveReply(
 
   if (MEDIA_MARKER.test(rawText.trim())) {
     return { reply: MEDIA_REPLY, context };
+  }
+
+  if (isPixRequest(rawText)) {
+    return pixRequestReply(store, storeId, context);
   }
 
   // Respondeu a lista numerada ("2", "a segunda")? Antes do NLU decidir a
@@ -432,7 +521,21 @@ async function resolveReply(
       return { reply: lines.join("\n"), context };
     }
 
-    const reply = buildCheckoutHandoffReply(cart, order.id, Number(order.total));
+    const total = Number(order.total);
+    if (storeHasPix(store)) {
+      const pix = await createStaticPixPayment(store, order.id, total);
+      if (pix) {
+        return {
+          reply: buildPixCheckoutReply(cart, order.id, total, pix.qrImageUrl !== null),
+          image: pix.qrImageUrl ? { url: pix.qrImageUrl, caption: `QR Code Pix — ${currency.format(total)}` } : undefined,
+          followUps: [pix.copyPasteCode],
+          context: { ...context, cart: undefined, lastProduct: undefined, pendingOrderId: order.id },
+          handoff: true,
+        };
+      }
+    }
+
+    const reply = buildCheckoutHandoffReply(cart, order.id, total);
     return {
       reply,
       context: { ...context, cart: undefined, lastProduct: undefined, pendingOrderId: order.id },
@@ -493,10 +596,11 @@ async function resolveReply(
     }
 
     if (result.kind === "not_found") {
+      // Não temos a peça: avisa e passa para a fila de atendimento.
       return {
-        reply: notFoundReply(store.showStockQuantity),
+        reply: store.notFoundMessage,
         context: { ...context, lastProduct: undefined, lastOptions: undefined, lastPartWords: undefined },
-        buttons: [HUMAN_BUTTON],
+        handoff: true,
       };
     }
 
@@ -612,7 +716,7 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
   const parsed = await ai.parseMessage(text);
 
   const resolved = await resolveReply(store, storeId, customer.id, conversation.context, parsed, text);
-  const { context, handoff, buttons, image } = resolved;
+  const { context, handoff, buttons, image, followUps } = resolved;
   const reply = resumedAfterTimeout ? `${RESUMED_AFTER_TIMEOUT_PREFIX}\n\n${resolved.reply}` : resolved.reply;
 
   if (image) await saveMessage(conversation.id, "OUT", `📷 ${image.caption}\n${image.url}`, "IMAGE");
@@ -621,6 +725,7 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
   } else {
     await saveMessage(conversation.id, "OUT", reply);
   }
+  for (const followUp of followUps ?? []) await saveMessage(conversation.id, "OUT", followUp);
 
   const newStatus = handoff ? "WAITING_HUMAN" : conversation.status;
   await db.conversation.update({
@@ -647,6 +752,7 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
     await whatsapp.sendText(phone, reply);
     await whatsapp.sendButtons(phone, "Escolha uma opção 👇", buttons);
   }
+  for (const followUp of followUps ?? []) await whatsapp.sendText(phone, followUp);
 
   return { reply, conversationId: conversation.id, status: newStatus };
 }

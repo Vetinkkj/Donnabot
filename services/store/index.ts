@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { decryptSecret, encryptSecret } from "@/lib/crypto";
 import type { StoreSettingsInput } from "@/lib/validations/store";
 import type { ResolvedWhatsAppConfig } from "@/services/whatsapp";
+import { normalizePixKey } from "@/lib/pix";
 
 // ---------------------------------------------------------------------------
 // CADASTRO DE NOVA LOJA (multi-tenant) — dono escolhe o próprio e-mail/senha
@@ -112,6 +113,22 @@ export async function getStoreSettings(storeId: string) {
   return db.store.findUniqueOrThrow({ where: { id: storeId } });
 }
 
+/** Campos do Pix para salvar: chave vazia apaga o Pix; ausente (chamada antiga) não mexe. */
+function pixSettingsData(input: StoreSettingsInput) {
+  if (input.pixKey === undefined) return {};
+  if (!input.pixKey || !input.pixKeyType) {
+    return { pixKeyType: null, pixKey: null, pixMerchantName: null, pixCity: null };
+  }
+  const normalized = normalizePixKey(input.pixKeyType, input.pixKey);
+  if ("error" in normalized) return {};
+  return {
+    pixKeyType: input.pixKeyType,
+    pixKey: normalized.key,
+    pixMerchantName: input.pixMerchantName || null,
+    pixCity: input.pixCity || null,
+  };
+}
+
 export async function updateStoreSettings(storeId: string, input: StoreSettingsInput) {
   return db.store.update({
     where: { id: storeId },
@@ -123,9 +140,11 @@ export async function updateStoreSettings(storeId: string, input: StoreSettingsI
       logoUrl: input.logoUrl || null,
       welcomeMessage: input.welcomeMessage,
       paymentMessage: input.paymentMessage,
+      ...(input.notFoundMessage !== undefined ? { notFoundMessage: input.notFoundMessage } : {}),
       orderApprovedMessage: input.orderApprovedMessage,
       defaultMinStock: input.defaultMinStock,
       ...(input.showStockQuantity !== undefined ? { showStockQuantity: input.showStockQuantity } : {}),
+      ...pixSettingsData(input),
     },
   });
 }
