@@ -4,7 +4,15 @@ import { getAiProvider } from "@/services/ai";
 import type { ParsedMessage } from "@/services/ai";
 import { getWhatsAppProviderFor, type WhatsAppButton } from "@/services/whatsapp";
 import { isSavedContact } from "@/services/saved-contacts";
-import { createStaticPixPayment, storeHasPix, type StorePixConfig } from "@/services/payment/pix-static";
+import {
+  createStaticPixPayment,
+  findPendingOrderPix,
+  pixKeyTypeLabel,
+  storeHasPix,
+  storePixQrUrl,
+  type StorePixConfig,
+} from "@/services/payment/pix-static";
+import { normalizeText } from "@/lib/text";
 import {
   getCategoryEmoji,
   getProduct,
@@ -259,6 +267,24 @@ const MEDIA_MARKER = /^\[(foto|audio|áudio|video|vídeo|arquivo)\]$/i;
 const MEDIA_REPLY =
   'Recebi! 🙂 Mas ainda não consigo ver fotos e vídeos nem ouvir áudios. Me escreve o nome da peça e o modelo do aparelho (ex.: "bateria Redmi 13C") que eu já te passo o valor.';
 
+// Ferramenta "chave" (de fenda, Philips...) não é pedido de chave Pix.
+const TOOL_KEY = /\bchaves?\s+(?:de\s+)?(?:fenda|philips|phillips|torx|allen|pentalobe|estrela|tri|y|precisao|magnetica|boca|abertura|teste)\b/;
+const PIX_REQUEST_PATTERNS = [
+  /\bpix\b/,
+  /\b(?:sua|seu|tua|a|qual|manda|mande|envia|envie|passa|passe|me da|me de)\s+(?:a\s+|sua\s+)?chave\b/,
+  /\bchave\s+(?:de\s+)?(?:voces|vcs|vc|voce|da loja|pra pagar|para pagar|pagamento)\b/,
+  /\bdados\s+(?:bancarios|pra pagar|para pagar|para pagamento|do pagamento|de pagamento)\b/,
+  /\bcomo\s+(?:eu\s+)?(?:faco|faz|posso)\s+(?:pra|para)\s+pagar\b/,
+  /\bcomo\s+(?:eu\s+)?pago\b/,
+];
+
+/** Cliente pediu o Pix/a chave da loja ("me envia o pix de vocês", "me manda sua chave"). */
+function isPixRequest(text: string): boolean {
+  const normalized = normalizeText(text);
+  if (TOOL_KEY.test(normalized) && !/\bpix\b/.test(normalized)) return false;
+  return PIX_REQUEST_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
 function needModelReply(partWords: string[]): string {
   const part = partWords[0];
   return part
@@ -357,6 +383,48 @@ function offerProduct(
   };
 }
 
+/** "Me manda o pix": Pix do pedido pendente (com valor), senão a chave da loja; sem Pix, atendente. */
+async function pixRequestReply(store: StorePixConfig, storeId: string, context: ConversationContext): Promise<ResolvedReply> {
+  if (context.pendingOrderId) {
+    const pending = await findPendingOrderPix(context.pendingOrderId);
+    if (pending) {
+      return {
+        reply: [
+          `Claro! Aqui está o Pix do seu pedido #${shortOrderId(context.pendingOrderId)} — ${currency.format(pending.amount)} 💠`,
+          pending.qrImageUrl ? "Leia o QR Code acima ou copie o código logo abaixo 👇" : "Copie o código logo abaixo e cole no app do seu banco 👇",
+          "Depois de pagar, manda o comprovante aqui 🙂",
+        ].join("\n"),
+        image: pending.qrImageUrl ? { url: pending.qrImageUrl, caption: `QR Code Pix — ${currency.format(pending.amount)}` } : undefined,
+        followUps: [pending.copyPasteCode],
+        context,
+      };
+    }
+  }
+
+  if (!storeHasPix(store)) {
+    return {
+      reply: "O pagamento é combinado com um atendente 🙂 Vou te passar para ele, só um instante 🙋‍♀️",
+      context,
+      handoff: true,
+    };
+  }
+
+  const qrUrl = storePixQrUrl(storeId);
+  return {
+    reply: [
+      `Claro! Nossa chave Pix (${pixKeyTypeLabel(store).toLowerCase()}) vai logo abaixo 👇`,
+      `Recebedor: ${store.pixMerchantName}`,
+      qrUrl ? "Se preferir, é só ler o QR Code acima e digitar o valor no app do banco." : "",
+      "Depois de pagar, manda o comprovante aqui 🙂",
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    image: qrUrl ? { url: qrUrl, caption: `Pix — ${store.pixMerchantName}` } : undefined,
+    followUps: [store.pixKey!],
+    context,
+  };
+}
+
 async function resolveReply(
   store: { welcomeMessage: string; showStockQuantity: boolean; notFoundMessage: string } & StorePixConfig,
   storeId: string,
@@ -369,6 +437,10 @@ async function resolveReply(
 
   if (MEDIA_MARKER.test(rawText.trim())) {
     return { reply: MEDIA_REPLY, context };
+  }
+
+  if (isPixRequest(rawText)) {
+    return pixRequestReply(store, storeId, context);
   }
 
   // Respondeu a lista numerada ("2", "a segunda")? Antes do NLU decidir a
