@@ -49,5 +49,6 @@ const STOPWORDS = new Set([
 export function normalizedTokens(text: string): string[] {
   return normalizeText(text)
     .split(" ")
-    .filter((token) => token.length >= 2 && !STOPWORDS.has(token));
+    // Número de um dígito fica: é modelo de aparelho ("Note 9", "iPhone 8").
+    .filter((token) => (token.length >= 2 || /^\d$/.test(token)) && !STOPWORDS.has(token));
 }

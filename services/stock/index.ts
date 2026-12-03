@@ -298,6 +298,7 @@ const GENERIC_WORDS = new Set([
   "assim", "fica", "ficar", "dificil", "facil", "comprar", "compra", "vender", "atencao", "levar", "testar",
   "teste", "amigo", "amiga", "desculpa", "tudo", "beleza", "nada", "olha", "foto", "imagem", "audio",
   "video", "manda", "mandar", "ver", "verdade", "pode", "consegue", "seria", "sera", "entao", "sobre",
+  "querer", "vou", "gostaria", "precisando", "procurando",
 ]);
 
 function partTypeGroup(token: string): string[] | undefined {
@@ -502,16 +503,19 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
     if (relevant.length === 0) return askedVariants.length > 0;
     return !relevant.some(segmentFits);
   };
-  if (candidates.some((candidate) => !hasUnaskedVariant(candidate))) {
-    candidates = candidates.filter((candidate) => !hasUnaskedVariant(candidate));
-  } else {
-    // Só existe para outra versão: nunca oferecer como se fosse o modelo pedido.
-    const top = candidates.filter(({ score }) => score === candidates[0].score);
-    const options = top
-      .slice(0, 5)
-      .map(({ item }) => serializeProduct(item.product))
-      .sort((a, b) => Number(b.stockQuantity > 0) - Number(a.stockQuantity > 0));
-    return { kind: "other_variant", options };
+  // Sem número de modelo ("com aro", "tela original") não há versão para comparar.
+  if (queryModelNumbers.length > 0) {
+    if (candidates.some((candidate) => !hasUnaskedVariant(candidate))) {
+      candidates = candidates.filter((candidate) => !hasUnaskedVariant(candidate));
+    } else {
+      // Só existe para outra versão: nunca oferecer como se fosse o modelo pedido.
+      const top = candidates.filter(({ score }) => score === candidates[0].score);
+      const options = top
+        .slice(0, 5)
+        .map(({ item }) => serializeProduct(item.product))
+        .sort((a, b) => Number(b.stockQuantity > 0) - Number(a.stockQuantity > 0));
+      return { kind: "other_variant", options };
+    }
   }
 
   // Empate no topo = o cliente não disse o suficiente pra escolher ("bateria",
