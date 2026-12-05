@@ -425,6 +425,89 @@ async function pixRequestReply(store: StorePixConfig, storeId: string, context: 
   };
 }
 
+/** "+" é Plus ("Note 12 Pro+", "S8+"): sem isso a limpeza do texto apaga o sinal. */
+function expandPlus(text: string): string {
+  return text.replace(/([A-Za-z0-9])\s*\+(?=[^A-Za-z0-9]|$)/g, "$1 plus");
+}
+
+const MAX_LIST_ITEMS = 9;
+
+/**
+ * Cliente mandou várias peças numa mensagem, uma por linha. Responde item por
+ * item (numerado) em vez de buscar a mensagem inteira — que dava "não temos".
+ * Linhas sem peça ("Bom dia!", "Tem", "Pode me passar o valor?") são puladas.
+ * Devolve null quando não é uma lista (menos de 2 linhas com peça).
+ */
+async function multiItemReply(
+  store: { showStockQuantity: boolean; notFoundMessage: string },
+  storeId: string,
+  context: ConversationContext,
+  rawText: string
+): Promise<ResolvedReply | null> {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length < 2) return null;
+
+  const ai = getAiProvider();
+  const items: { line: string; result: Awaited<ReturnType<typeof searchProduct>> }[] = [];
+  for (const line of lines) {
+    const parsed = await ai.parseMessage(expandPlus(line));
+    if (parsed.intent !== "product_query" || parsed.productQuery.trim().length < 2) continue;
+    const result = await searchProduct(storeId, parsed.productQuery);
+    if (result.kind === "unclear") continue;
+    items.push({ line, result });
+    if (items.length >= MAX_LIST_ITEMS) break;
+  }
+  if (items.length < 2) return null;
+
+  const out = ["Vamos lá! 🙂"];
+  // Posição na lista → produto (vazio quando a linha não deu uma peça só), para "2" escolher o item.
+  const optionIds: string[] = [];
+  let anyFound = false;
+  let anyMissing = false;
+  items.forEach(({ line, result }, index) => {
+    const number = NUMBER_EMOJI[index] ?? `${index + 1}.`;
+    if (result.kind === "found") {
+      anyFound = true;
+      optionIds.push(result.product.id);
+      out.push(optionLine(result.product, index, store.showStockQuantity));
+      return;
+    }
+    optionIds.push("");
+    if (result.kind === "ambiguous" || result.kind === "other_variant") {
+      const prefix = result.kind === "other_variant" ? "não temos exatamente esse; temos" : "temos";
+      const names = result.options
+        .slice(0, 3)
+        .map((option) => `${option.name} (${option.stockQuantity > 0 ? currency.format(option.price) : "indisponível"})`)
+        .join("; ");
+      out.push(`${number} ${line}: ${prefix} ${names}`);
+      return;
+    }
+    if (result.kind === "need_model") {
+      out.push(`${number} ${line}: para qual aparelho?`);
+      return;
+    }
+    anyMissing = true;
+    out.push(`${number} ${line}: não temos no momento 😕`);
+  });
+
+  if (!anyFound && items.every(({ result }) => result.kind === "not_found")) {
+    return { reply: store.notFoundMessage, context, handoff: true };
+  }
+
+  if (anyFound) out.push("Para levar, responda com o número do item 🙂 Para os outros, me diga o modelo certinho.");
+  else out.push("Me diga o modelo certinho de cada um que eu confiro 🙂");
+  if (anyMissing) out.push("Os que não temos, um atendente pode verificar pra você.");
+
+  return {
+    reply: out.join("\n"),
+    context: { ...context, lastProduct: undefined, lastOptions: optionIds, lastPartWords: undefined },
+    buttons: anyMissing ? [HUMAN_BUTTON] : undefined,
+  };
+}
+
 async function resolveReply(
   store: { welcomeMessage: string; showStockQuantity: boolean; notFoundMessage: string } & StorePixConfig,
   storeId: string,
@@ -442,6 +525,10 @@ async function resolveReply(
   if (isPixRequest(rawText)) {
     return pixRequestReply(store, storeId, context);
   }
+
+  // Lista de peças, uma por linha ("Frontal iPhone 6s Plus / Frontal a22 4g / Bateria g22")
+  const multi = await multiItemReply(store, storeId, context, rawText);
+  if (multi) return multi;
 
   // Respondeu a lista numerada ("2", "a segunda")? Antes do NLU decidir a
   // intenção — sozinho, "2" pareceria saudação.
@@ -713,7 +800,7 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
   }
 
   const ai = getAiProvider();
-  const parsed = await ai.parseMessage(text);
+  const parsed = await ai.parseMessage(expandPlus(text));
 
   const resolved = await resolveReply(store, storeId, customer.id, conversation.context, parsed, text);
   const { context, handoff, buttons, image, followUps } = resolved;

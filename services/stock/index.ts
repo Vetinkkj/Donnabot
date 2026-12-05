@@ -337,6 +337,8 @@ function tagFeatures(text: string): string {
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
+    // "+" = Plus ("Note 12 Pro+", "S8+", "6s+")
+    .replace(/([a-z0-9])\s*\+(?=[^a-z0-9]|$)/g, "$1 plus")
     // Abreviações das lojas: "PW"/"PWR" = Power ("MOTO G8 PW", "g8pw", "G9 PWR")
     .replace(/(\d)pwr?(?=[^a-z]|$)/g, "$1 power")
     .replace(/(^|[^a-z0-9])pwr?(?=[^a-z]|$)/g, "$1power")
@@ -441,7 +443,8 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   );
   if (queryTokens.length === 0) return { kind: "not_found" };
 
-  const isIdentifier = (token: string) => /\d/.test(token) || identifierWords.has(token);
+  // 4G/5G é a rede, não o modelo: a loja nem sempre escreve ("A22" serve pra "a22 4g").
+  const isIdentifier = (token: string) => (/\d/.test(token) && !/^[2-5]g$/.test(token)) || identifierWords.has(token);
   const isCategory = (token: string) => [...categoryWords].some((word) => tokenMatches(token, new Set([word])));
 
   // Só conversa, nenhuma palavra de peça ou modelo ("assim fica difícil de
@@ -453,8 +456,18 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   if (!queryTokens.some(isProductWord)) return { kind: "unclear" };
 
   // Palavra que descreve a peça mas não aparece em nenhum produto da loja → não temos.
+  // Detalhe que a loja não escreve ("flex power g31 e botão de acabamento") não
+  // derruba o pedido quando já há um tipo de peça que a loja tem; um tipo de peça
+  // que a loja não tem ("sensor") continua dando "não temos".
+  const knownPartType = queryTokens.some(
+    (token) => partTypeGroup(token) !== undefined && tokenSatisfied(token, catalogWords)
+  );
+  // A primeira peça citada é a principal: "sensor da tela" é sensor; em "flex
+  // power e botão", o botão é detalhe e não derruba o flex.
+  const mainPartType = queryTokens.find((token) => partTypeGroup(token) !== undefined);
   const unknownWords = queryTokens.filter(
     (token) =>
+      (partTypeGroup(token) !== undefined ? token === mainPartType : !knownPartType) &&
       token.length >= 4 &&
       !/\d/.test(token) &&
       !isFeatureToken(token) &&
@@ -470,10 +483,13 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   const partTypeTokens = queryTokens.filter((token) => partTypeGroup(token) !== undefined);
   const distinctPartTypes = new Set(partTypeTokens.map((token) => partTypeGroup(token)));
   const partTypeRequiredAll = distinctPartTypes.size <= 1;
+  // Linha Redmi Note: muita loja cadastra como "XIAOMI NOTE 12", sem "Redmi".
+  const redmiNote = queryTokens.includes("redmi") && queryTokens.includes("note");
   const required = queryTokens.filter(
     (token) =>
-      isIdentifier(token) ||
-      (partTypeGroup(token) !== undefined ? partTypeRequiredAll : isCategory(token))
+      !(redmiNote && token === "redmi") &&
+      (isIdentifier(token) ||
+      (partTypeGroup(token) !== undefined ? partTypeRequiredAll : isCategory(token)))
   );
 
   let candidates = indexed
