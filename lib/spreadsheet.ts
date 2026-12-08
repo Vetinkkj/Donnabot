@@ -101,11 +101,35 @@ export type ParsedSpreadsheet = {
  * (estrito) e, se não for válido, cai para Windows-1252.
  */
 function decodeText(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  // UTF-16 ("Texto Unicode" do Excel e exportação de alguns sistemas): sem isso
+  // cada letra vinha com um caractere nulo no meio ("A\0ç\0ã\0o") e nenhuma
+  // coluna era reconhecida.
+  const utf16 = detectUtf16(bytes);
+  if (utf16) return new TextDecoder(utf16).decode(bytes).replace(/\u0000/g, "");
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    return new TextDecoder("windows-1252").decode(buffer);
+    return new TextDecoder("windows-1252").decode(bytes);
   }
+}
+
+/** UTF-16 pela marca no início (BOM) ou, sem ela, por bytes nulos alternados. */
+function detectUtf16(bytes: Uint8Array): "utf-16le" | "utf-16be" | null {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+  const sample = bytes.subarray(0, Math.min(bytes.length, 2000));
+  let evenZeros = 0;
+  let oddZeros = 0;
+  for (let i = 0; i < sample.length; i++) {
+    if (sample[i] !== 0) continue;
+    if (i % 2 === 0) evenZeros++;
+    else oddZeros++;
+  }
+  const half = sample.length / 2;
+  if (oddZeros > half * 0.3 && evenZeros < oddZeros / 10) return "utf-16le";
+  if (evenZeros > half * 0.3 && oddZeros < evenZeros / 10) return "utf-16be";
+  return null;
 }
 
 async function parseCsv(file: File): Promise<ParsedSpreadsheet> {
