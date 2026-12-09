@@ -28,6 +28,8 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
           content: message.content,
           messageType: message.messageType,
           createdAt: message.createdAt,
+          deliveryStatus: message.deliveryStatus,
+          deliveryError: message.deliveryError,
         })),
       },
     });

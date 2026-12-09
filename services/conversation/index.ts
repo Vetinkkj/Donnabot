@@ -3,6 +3,7 @@ import { db } from "@/lib/db";
 import { getAiProvider } from "@/services/ai";
 import type { ParsedMessage } from "@/services/ai";
 import { getWhatsAppProviderFor, type WhatsAppButton } from "@/services/whatsapp";
+import { WhatsAppSendError } from "@/services/whatsapp/provider";
 import { isSavedContact } from "@/services/saved-contacts";
 import {
   createStaticPixPayment,
@@ -74,8 +75,30 @@ async function saveMessage(
   direction: "IN" | "OUT",
   content: string,
   messageType: "TEXT" | "BUTTONS" | "IMAGE" = "TEXT"
-) {
-  await db.message.create({ data: { conversationId, direction, content, messageType } });
+): Promise<string> {
+  const message = await db.message.create({ data: { conversationId, direction, content, messageType }, select: { id: true } });
+  return message.id;
+}
+
+/**
+ * Envia pelo WhatsApp e registra na mensagem salva se saiu ou não. Antes, uma
+ * recusa da Meta só ia pro log e o painel mostrava a resposta como enviada.
+ * Não relança o erro: as outras mensagens da resposta ainda são tentadas.
+ */
+async function deliver(messageId: string, send: () => Promise<string | void>): Promise<boolean> {
+  try {
+    const whatsappMessageId = await send();
+    await db.message.update({
+      where: { id: messageId },
+      data: { whatsappMessageId: whatsappMessageId || null, deliveryStatus: "sent", deliveryError: null },
+    });
+    return true;
+  } catch (error) {
+    const reason = error instanceof WhatsAppSendError ? error.message : "Erro ao enviar pelo WhatsApp. Tente de novo.";
+    console.error("[deliver] envio falhou", messageId, error);
+    await db.message.update({ where: { id: messageId }, data: { deliveryStatus: "failed", deliveryError: reason } });
+    return false;
+  }
 }
 
 /**
@@ -806,13 +829,12 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
   const { context, handoff, buttons, image, followUps } = resolved;
   const reply = resumedAfterTimeout ? `${RESUMED_AFTER_TIMEOUT_PREFIX}\n\n${resolved.reply}` : resolved.reply;
 
-  if (image) await saveMessage(conversation.id, "OUT", `📷 ${image.caption}\n${image.url}`, "IMAGE");
-  if (buttons?.length) {
-    await saveMessage(conversation.id, "OUT", withButtonLabels(reply, buttons), "BUTTONS");
-  } else {
-    await saveMessage(conversation.id, "OUT", reply);
-  }
-  for (const followUp of followUps ?? []) await saveMessage(conversation.id, "OUT", followUp);
+  const imageMessageId = image ? await saveMessage(conversation.id, "OUT", `📷 ${image.caption}\n${image.url}`, "IMAGE") : null;
+  const replyMessageId = buttons?.length
+    ? await saveMessage(conversation.id, "OUT", withButtonLabels(reply, buttons), "BUTTONS")
+    : await saveMessage(conversation.id, "OUT", reply);
+  const followUpMessageIds: string[] = [];
+  for (const followUp of followUps ?? []) followUpMessageIds.push(await saveMessage(conversation.id, "OUT", followUp));
 
   const newStatus = handoff ? "WAITING_HUMAN" : conversation.status;
   await db.conversation.update({
@@ -821,25 +843,24 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
   });
 
   const whatsapp = getWhatsAppProviderFor(resolveStoreWhatsAppConfig(store));
-  if (image) {
-    // Foto com link quebrado/privado não pode impedir a resposta em texto.
-    try {
-      await whatsapp.sendImage(phone, image.url, image.caption);
-    } catch (error) {
-      console.error("[handleIncomingMessage] falha ao enviar foto do produto", image.url, error);
-    }
-  }
+  // Foto com link quebrado/privado não impede a resposta em texto (cada envio é registrado à parte).
+  if (image && imageMessageId) await deliver(imageMessageId, () => whatsapp.sendImage(phone, image.url, image.caption));
   if (!buttons?.length) {
-    await whatsapp.sendText(phone, reply);
+    await deliver(replyMessageId, () => whatsapp.sendText(phone, reply));
   } else if (reply.length <= INTERACTIVE_BODY_LIMIT) {
-    await whatsapp.sendButtons(phone, reply, buttons);
+    await deliver(replyMessageId, () => whatsapp.sendButtons(phone, reply, buttons));
   } else {
     // Carrinho muito grande pra caber no corpo dos botões: manda o texto
     // inteiro e os botões numa mensagem curta logo depois.
-    await whatsapp.sendText(phone, reply);
-    await whatsapp.sendButtons(phone, "Escolha uma opção 👇", buttons);
+    await deliver(replyMessageId, async () => {
+      const id = await whatsapp.sendText(phone, reply);
+      await whatsapp.sendButtons(phone, "Escolha uma opção 👇", buttons);
+      return id;
+    });
   }
-  for (const followUp of followUps ?? []) await whatsapp.sendText(phone, followUp);
+  for (const [index, followUp] of (followUps ?? []).entries()) {
+    await deliver(followUpMessageIds[index], () => whatsapp.sendText(phone, followUp));
+  }
 
   return { reply, conversationId: conversation.id, status: newStatus };
 }
@@ -958,12 +979,16 @@ export async function sendAgentMessage(storeId: string, id: string, text: string
   const conversation = await db.conversation.findFirst({ where: { id, storeId }, include: { customer: true } });
   if (!conversation) return null;
 
-  await saveMessage(conversation.id, "OUT", text);
+  const messageId = await saveMessage(conversation.id, "OUT", text);
   await db.conversation.update({ where: { id }, data: { lastMessageAt: new Date() } });
 
   const store = await db.store.findUniqueOrThrow({ where: { id: storeId } });
   const whatsapp = getWhatsAppProviderFor(resolveStoreWhatsAppConfig(store));
-  await whatsapp.sendText(conversation.customer.whatsappPhone, text);
+  const sent = await deliver(messageId, () => whatsapp.sendText(conversation.customer.whatsappPhone, text));
+  if (!sent) {
+    const failed = await db.message.findUnique({ where: { id: messageId }, select: { deliveryError: true } });
+    throw new WhatsAppSendError(failed?.deliveryError ?? "Erro ao enviar pelo WhatsApp");
+  }
 
   return true;
 }
