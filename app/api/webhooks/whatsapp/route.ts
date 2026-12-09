@@ -4,6 +4,8 @@ import { getCurrentStoreId } from "@/lib/current-store";
 import { handleIncomingMessage, handleOwnerReplyFromPhone } from "@/services/conversation";
 import { getStoreByWhatsappPhoneNumberId } from "@/services/store";
 import { applyPhoneContactSync, type PhoneContactSyncEntry } from "@/services/saved-contacts";
+import { db } from "@/lib/db";
+import { describeMetaError } from "@/services/whatsapp/meta-provider";
 
 /**
  * Webhook real da WhatsApp Business Cloud API (Meta). Enquanto
@@ -60,6 +62,12 @@ type MetaWebhookPayload = {
         // Agenda do WhatsApp Business (field "smb_app_state_sync"): contato
         // adicionado/editado/removido no app da loja.
         state_sync?: PhoneContactSyncEntry[];
+        // Andamento das mensagens que a Donna enviou: sent → delivered → read, ou failed.
+        statuses?: Array<{
+          id?: string;
+          status?: string;
+          errors?: Array<{ code?: number; title?: string; message?: string; error_data?: { details?: string } }>;
+        }>;
       };
     }>;
   }>;
@@ -105,6 +113,43 @@ function isSignatureValid(rawBody: string, signatureHeader: string | null): bool
   return timingSafeEqual(expectedBuffer, providedBuffer);
 }
 
+type DeliveryStatusEvent = NonNullable<
+  NonNullable<NonNullable<NonNullable<MetaWebhookPayload["entry"]>[number]["changes"]>[number]["value"]>["statuses"]
+>[number];
+
+/**
+ * A Meta aceita a mensagem e só depois avisa se entregou ou não. Sem isso, uma
+ * resposta não entregue aparecia no painel como enviada.
+ */
+async function applyDeliveryStatus(storeId: string, status: DeliveryStatusEvent) {
+  if (!status.id || !status.status) return;
+  const where = { whatsappMessageId: status.id, conversation: { storeId } };
+  if (status.status === "failed") {
+    const error = status.errors?.[0];
+    await db.message.updateMany({
+      where,
+      data: {
+        deliveryStatus: "failed",
+        deliveryError: describeMetaError(error?.code, error?.message ?? error?.title, error?.error_data?.details),
+      },
+    });
+    return;
+  }
+  if (status.status === "delivered" || status.status === "read") {
+    // Não desfaz uma falha já registrada nem volta de "lida" para "entregue".
+    await db.message.updateMany({
+      where: {
+        ...where,
+        OR: [
+          { deliveryStatus: null },
+          { deliveryStatus: { notIn: status.status === "delivered" ? ["failed", "read"] : ["failed"] } },
+        ],
+      },
+      data: { deliveryStatus: status.status, deliveryError: null },
+    });
+  }
+}
+
 export async function POST(request: NextRequest) {
   try {
     const rawBody = await request.text();
@@ -137,6 +182,10 @@ export async function POST(request: NextRequest) {
 
           const contact = contacts.find((c) => c.wa_id === message.from);
           await handleIncomingMessage(storeId, message.from, text, contact?.profile?.name);
+        }
+
+        for (const status of change.value?.statuses ?? []) {
+          await applyDeliveryStatus(storeId, status);
         }
 
         if (change.value?.state_sync?.length) {

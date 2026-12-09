@@ -29,15 +29,18 @@ type Pending = { id: string; content: string; state: "sending" | "failed" };
 
 function MessageBubble({ message, grouped, last }: { message: Message; grouped: boolean; last: boolean }) {
   const outgoing = message.direction === "OUT";
+  const failed = outgoing && message.deliveryStatus === "failed";
   const { text, buttons, imageUrl } = parseMessage(message);
   return (
     <div className={cn("flex", outgoing ? "justify-end" : "justify-start", grouped ? "mt-0.5" : "mt-3")}>
       <div
         className={cn(
           "max-w-[min(78%,560px)] rounded-2xl px-3.5 py-2 text-sm leading-relaxed",
-          outgoing
-            ? "bg-emerald-500/[0.14] text-emerald-50 ring-1 ring-inset ring-emerald-400/15"
-            : "bg-zinc-800/80 text-zinc-100",
+          failed
+            ? "bg-red-500/[0.10] text-zinc-100 ring-1 ring-inset ring-red-400/40"
+            : outgoing
+              ? "bg-emerald-500/[0.14] text-emerald-50 ring-1 ring-inset ring-emerald-400/15"
+              : "bg-zinc-800/80 text-zinc-100",
           outgoing ? (grouped ? "rounded-tr-md" : "rounded-tr-sm") : grouped ? "rounded-tl-md" : "rounded-tl-sm"
         )}
       >
@@ -58,9 +61,17 @@ function MessageBubble({ message, grouped, last }: { message: Message; grouped: 
             ))}
           </div>
         )}
-        {last && (
+        {failed && (
+          <p role="alert" className="mt-1.5 text-xs font-medium text-red-300">
+            ⚠️ Não entregue ao cliente: {message.deliveryError ?? "o WhatsApp recusou o envio."}
+          </p>
+        )}
+        {(last || failed) && (
           <p className={cn("mt-1 text-right text-[10px] tabular-nums", outgoing ? "text-emerald-200/60" : "text-zinc-500")}>
             {formatTime(message.createdAt)}
+            {outgoing && message.deliveryStatus === "delivered" && <span title="Entregue"> ✓✓</span>}
+            {outgoing && message.deliveryStatus === "read" && <span title="Lida" className="text-sky-300"> ✓✓</span>}
+            {outgoing && message.deliveryStatus === "sent" && <span title="Enviada"> ✓</span>}
           </p>
         )}
       </div>

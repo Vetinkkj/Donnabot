@@ -17,6 +17,9 @@ export type Message = {
   content: string;
   messageType: "TEXT" | "BUTTONS" | "IMAGE";
   createdAt: string;
+  /** Só mensagens enviadas: "sent" | "delivered" | "read" | "failed" (null = antes do acompanhamento). */
+  deliveryStatus?: string | null;
+  deliveryError?: string | null;
 };
 
 export type ConversationDetail = {

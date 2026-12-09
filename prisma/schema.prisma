@@ -393,9 +393,15 @@ model Message {
   content        String
   messageType    MessageType      @default(TEXT)
   createdAt      DateTime         @default(now())
+  /// Entrega no WhatsApp (só mensagens enviadas): id da mensagem na Meta,
+  /// "sent" | "delivered" | "read" | "failed" e, se falhou, o motivo.
+  whatsappMessageId String?
+  deliveryStatus    String?
+  deliveryError     String?
 
   conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId])
+  @@index([whatsappMessageId])
   @@map("messages")
 }
