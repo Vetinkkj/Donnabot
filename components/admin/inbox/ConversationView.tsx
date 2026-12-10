@@ -2,7 +2,9 @@
 
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowLeft, Bot, Hand, Headset, Loader2, PanelRightClose, PanelRightOpen, SendHorizontal, Undo2, UserRound } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { ArrowDown, ArrowLeft, Bot, Hand, Headset, Loader2, PanelRightClose, PanelRightOpen, SendHorizontal, Trash2, Undo2, UserRound } from "lucide-react";
+import { ConfirmDialog } from "@/components/admin/ConfirmDialog";
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -80,6 +82,10 @@ function MessageBubble({ message, grouped, last }: { message: Message; grouped: 
 }
 
 export function ConversationView({ id }: { id: string }) {
+  const router = useRouter();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [conversation, setConversation] = useState<ConversationDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
@@ -260,6 +266,23 @@ export function ConversationView({ id }: { id: string }) {
     );
   }
 
+  async function deleteThisConversation() {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await fetch(`/api/admin/conversations/${id}`, { method: "DELETE" });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? "Não consegui apagar a conversa");
+      setConfirmDelete(false);
+      router.push("/conversations");
+      router.refresh();
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "Não consegui apagar a conversa");
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   const meta = STATUS_META[conversation.status];
   const name = displayName(conversation.customer);
   const messages = conversation.messages;
@@ -310,6 +333,18 @@ export function ConversationView({ id }: { id: string }) {
           </Link>
           <button
             type="button"
+            onClick={() => {
+              setDeleteError(null);
+              setConfirmDelete(true);
+            }}
+            aria-label="Apagar conversa"
+            title="Apagar conversa"
+            className="grid size-8 place-items-center rounded-lg text-zinc-400 hover:bg-red-500/10 hover:text-red-300 focus-visible:outline-2 focus-visible:outline-emerald-500"
+          >
+            <Trash2 className="size-4" aria-hidden />
+          </button>
+          <button
+            type="button"
             onClick={togglePanel}
             aria-label={showPanel ? "Esconder dados do cliente" : "Mostrar dados do cliente"}
             aria-pressed={showPanel}
@@ -318,6 +353,22 @@ export function ConversationView({ id }: { id: string }) {
             {showPanel ? <PanelRightClose className="size-4" aria-hidden /> : <PanelRightOpen className="size-4" aria-hidden />}
           </button>
         </header>
+        <ConfirmDialog
+          open={confirmDelete}
+          title="Apagar esta conversa?"
+          description={
+            <>
+              Todas as mensagens com <strong>{name}</strong> somem do painel e não dá para desfazer. O cliente e os pedidos dele
+              continuam salvos; se ele mandar mensagem de novo, começa uma conversa nova. Nada é apagado no WhatsApp do cliente.
+            </>
+          }
+          confirmLabel="Apagar conversa"
+          tone="danger"
+          loading={deleting}
+          error={deleteError}
+          onConfirm={deleteThisConversation}
+          onClose={() => setConfirmDelete(false)}
+        />
 
         {actionError && (
           <div className="px-4 pt-3">

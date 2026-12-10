@@ -963,6 +963,15 @@ export async function assignConversation(storeId: string, id: string, userId: st
   });
 }
 
+/**
+ * Apaga a conversa e as mensagens dela (só da loja logada). Cliente e pedidos
+ * continuam; se o cliente escrever de novo, começa uma conversa nova.
+ */
+export async function deleteConversation(storeId: string, id: string): Promise<boolean> {
+  const { count } = await db.conversation.deleteMany({ where: { id, storeId } });
+  return count > 0;
+}
+
 /** Atendente encerra o atendimento: conversa volta a ser respondida pelo bot. */
 export async function closeConversation(storeId: string, id: string) {
   const existing = await db.conversation.findFirst({ where: { id, storeId } });
