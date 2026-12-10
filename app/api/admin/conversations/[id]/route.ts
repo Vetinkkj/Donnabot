@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAdminStoreId } from "@/lib/current-store";
-import { getConversationById } from "@/services/conversation";
+import { deleteConversation, getConversationById } from "@/services/conversation";
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -36,5 +36,19 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
   } catch (error) {
     console.error("[GET /api/admin/conversations/:id]", error);
     return NextResponse.json({ error: "Erro ao buscar conversa" }, { status: 500 });
+  }
+}
+
+/** Apaga a conversa e as mensagens (cliente e pedidos continuam). */
+export async function DELETE(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  try {
+    const { id } = await params;
+    const storeId = await getAdminStoreId();
+    const deleted = await deleteConversation(storeId, id);
+    if (!deleted) return NextResponse.json({ error: "Conversa não encontrada" }, { status: 404 });
+    return NextResponse.json({ data: true });
+  } catch (error) {
+    console.error("[DELETE /api/admin/conversations/:id]", error);
+    return NextResponse.json({ error: "Erro ao apagar conversa" }, { status: 500 });
   }
 }
