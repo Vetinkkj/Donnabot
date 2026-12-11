@@ -193,19 +193,6 @@ function parseOptionChoice(text: string, optionCount: number): number | null {
   return index !== null && index >= 0 && index < optionCount ? index : null;
 }
 
-/** Não tem para o modelo pedido, só para outra versão (ex: pediu iPhone 12, tem 12 Pro Max). */
-function buildOtherVariantReply(options: SerializedProduct[], showStock: boolean): string {
-  const lines = ["Não encontrei para exatamente esse modelo 😕, mas temos para outra versão:"];
-  options.forEach((option, index) => lines.push(optionLine(option, index, showStock)));
-  const single = options.length === 1 && options[0].stockQuantity > 0;
-  lines.push(
-    single
-      ? 'É essa que você precisa? Se for, toque em "Adicionar" 👇'
-      : "Alguma delas serve? Responda com o número da opção, ou me diga o modelo certinho do aparelho."
-  );
-  return lines.join("\n");
-}
-
 /** Vários produtos servem pro que o cliente disse — lista e pergunta o modelo em vez de chutar. */
 function buildAmbiguousReply(options: SerializedProduct[], showStock: boolean): string {
   const lines = ["Temos algumas opções 🙂"];
@@ -499,8 +486,8 @@ async function multiItemReply(
       return;
     }
     optionIds.push("");
-    if (result.kind === "ambiguous" || result.kind === "other_variant") {
-      const prefix = result.kind === "other_variant" ? "não temos exatamente esse; temos" : "temos";
+    if (result.kind === "ambiguous") {
+      const prefix = "temos";
       const names = result.options
         .slice(0, 3)
         .map((option) => `${option.name} (${option.stockQuantity > 0 ? currency.format(option.price) : "indisponível"})`)
@@ -711,17 +698,6 @@ async function resolveReply(
         reply: store.notFoundMessage,
         context: { ...context, lastProduct: undefined, lastOptions: undefined, lastPartWords: undefined },
         handoff: true,
-      };
-    }
-
-    if (result.kind === "other_variant") {
-      const [only] = result.options;
-      const lastProduct =
-        result.options.length === 1 && only.stockQuantity > 0 ? { id: only.id, name: only.name, quantity: 1 } : undefined;
-      return {
-        reply: buildOtherVariantReply(result.options, store.showStockQuantity),
-        context: { ...context, lastProduct, lastOptions: result.options.map((option) => option.id), lastPartWords: partWordsNow },
-        buttons: [lastProduct ? ADD_TO_CART_BUTTON : HUMAN_BUTTON],
       };
     }
 
