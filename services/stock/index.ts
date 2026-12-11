@@ -364,7 +364,7 @@ function featureTokens(text: string): string[] {
 // Versões do mesmo aparelho. "iPhone 11" não é "iPhone 11 Pro": se o cliente
 // não citou a versão, peças de Pro/Max/Plus... só entram se não houver a do
 // modelo básico.
-const VARIANT_WORDS = new Set(["pro", "max", "plus", "mini", "ultra", "lite", "fe", "prime", "power", "play", "neo", "note", "edge"]);
+const VARIANT_WORDS = new Set(["pro", "max", "plus", "mini", "ultra", "lite", "fe", "prime", "power", "play", "neo", "note", "edge", "fusion"]);
 
 const isFeatureToken = (token: string) => token.startsWith("sem_") || token.startsWith("com_");
 const oppositeFeature = (token: string) => (token.startsWith("sem_") ? `com_${token.slice(4)}` : `sem_${token.slice(4)}`);
@@ -387,8 +387,6 @@ export type ProductSearchResult =
   | { kind: "unclear" }
   /** Pediu o tipo de peça sem o aparelho e há opções demais ("tem bateria?"). */
   | { kind: "need_model"; partWords: string[] }
-  /** Não tem a peça do modelo pedido, só de outra versão (pediu "iPhone 12", só tem "12 Pro Max"). */
-  | { kind: "other_variant"; options: SerializedProduct[] }
   | { kind: "not_found" };
 
 /**
@@ -459,15 +457,16 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   // Detalhe que a loja não escreve ("flex power g31 e botão de acabamento") não
   // derruba o pedido quando já há um tipo de peça que a loja tem; um tipo de peça
   // que a loja não tem ("sensor") continua dando "não temos".
-  const knownPartType = queryTokens.some(
-    (token) => partTypeGroup(token) !== undefined && tokenSatisfied(token, catalogWords)
-  );
   // A primeira peça citada é a principal: "sensor da tela" é sensor; em "flex
-  // power e botão", o botão é detalhe e não derruba o flex.
-  const mainPartType = queryTokens.find((token) => partTypeGroup(token) !== undefined);
+  // power e botão de acabamento", o botão (2ª peça) e o que vem depois dele são
+  // detalhe e não derrubam o flex. Fora isso, palavra desconhecida é parte do
+  // modelo pedido ("edge 50 fusion") e, sem ela no catálogo, não temos.
+  const partTypeIndexes = queryTokens.flatMap((token, index) => (partTypeGroup(token) !== undefined ? [index] : []));
+  const mainPartType = partTypeIndexes.length > 0 ? queryTokens[partTypeIndexes[0]] : undefined;
+  const secondPartIndex = partTypeIndexes.length > 1 ? partTypeIndexes[1] : Infinity;
   const unknownWords = queryTokens.filter(
-    (token) =>
-      (partTypeGroup(token) !== undefined ? token === mainPartType : !knownPartType) &&
+    (token, index) =>
+      (partTypeGroup(token) !== undefined ? token === mainPartType : index < secondPartIndex) &&
       token.length >= 4 &&
       !/\d/.test(token) &&
       !isFeatureToken(token) &&
@@ -524,13 +523,9 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
     if (candidates.some((candidate) => !hasUnaskedVariant(candidate))) {
       candidates = candidates.filter((candidate) => !hasUnaskedVariant(candidate));
     } else {
-      // Só existe para outra versão: nunca oferecer como se fosse o modelo pedido.
-      const top = candidates.filter(({ score }) => score === candidates[0].score);
-      const options = top
-        .slice(0, 5)
-        .map(({ item }) => serializeProduct(item.product))
-        .sort((a, b) => Number(b.stockQuantity > 0) - Number(a.stockQuantity > 0));
-      return { kind: "other_variant", options };
+      // Só existe para outra versão ("Edge 50" quando pediram "Edge 50 Fusion"):
+      // a loja não quer oferecer peça de outro aparelho → não temos.
+      return { kind: "not_found" };
     }
   }
 
