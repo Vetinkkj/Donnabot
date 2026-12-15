@@ -244,7 +244,8 @@ function correctTypo(token: string, vocabulary: Set<string>): string {
 
 function tokenMatches(queryToken: string, productTokens: Set<string>): boolean {
   if (productTokens.has(queryToken)) return true;
-  if (/\d/.test(queryToken) || queryToken.length < 4) return false;
+  // Número e modelo com letra ("iphonex" x "iphonexs") têm que bater por inteiro.
+  if (/\d/.test(queryToken) || queryToken.length < 4 || IPHONE_LETTER_MODELS.includes(queryToken)) return false;
   // plural/sufixo simples: "telas" x "tela", "conector" x "conectores"
   for (const token of productTokens) {
     if (token.length >= 4 && (token.startsWith(queryToken) || queryToken.startsWith(token))) return true;
@@ -329,6 +330,8 @@ function tokenSatisfied(token: string, productTokens: Set<string>): boolean {
 // ("sem_aro"/"com_aro"), mantendo também a palavra solta ("aro").
 const FEATURE_WORDS = ["aro", "moldura", "chassi", "flex", "ci", "cola", "lente", "tampa", "botao", "biometria", "digital"];
 
+const IPHONE_LETTER_MODELS = ["iphonex", "iphonexr", "iphonexs", "iphonese"];
+
 const GLUED_BRAND_REGEX = new RegExp(
   `(^|[^a-z])(${["motorola", "moto", "iphone", "samsung", "galaxy", "redmi", "xiaomi", "poco", "realme", "infinix", "lenovo", "nokia", "asus", "oppo", "tecno", "lg"].join("|")})(?=[a-z]?\\d)`,
   "g"
@@ -347,6 +350,12 @@ function tagFeatures(text: string): string {
     .replace(/(^|[^a-z0-9])pwr?(?=[^a-z]|$)/g, "$1power")
     // Marca grudada no modelo: "motog22" → "moto g22", "iphone11" → "iphone 11"
     .replace(GLUED_BRAND_REGEX, "$1$2 ")
+    // iPhone com letra no lugar do número (X, XR, XS, SE): vira um token de modelo
+    // ("iphonexr"), senão "x" (curto) e "se" (palavra comum) sumiam e "bateria
+    // iphone x" listava todas as baterias de iPhone
+    .replace(/(^|[^a-z0-9])iphone\s+(xs|xr|x|se)(?=[^a-z0-9]|$)/g, "$1iphone $2 iphone$2")
+    // ...e o mesmo depois da barra: "IPHONE X/XS" serve pro X e pro XS
+    .replace(/(iphone(?:xs|xr|x|se)\s*\/\s*)(xs|xr|x|se)(?=[^a-z0-9]|$)/g, "$1$2 iphone$2")
     // Letra do modelo separada: "13 c" → "13c", "g 22" → "g22", "a 12" → "a12" ("11 e 12" fica)
     .replace(/(\d)\s+([b-df-hj-np-tv-z])(?=[^a-z0-9]|$)/g, "$1$2")
     .replace(/(^|[^a-z0-9])([a-df-hj-np-tv-z])\s+(\d{1,3})(?=[^a-z0-9]|$)/g, "$1$2$3")
@@ -431,6 +440,7 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   const categoryWords = new Set(products.flatMap((p) => (p.category ? normalizedTokens(p.category.name) : [])));
   const identifierWords = new Set([
     ...KNOWN_BRANDS,
+    ...IPHONE_LETTER_MODELS,
     ...products.flatMap((p) => normalizedTokens([p.brand, p.model].filter(Boolean).join(" "))),
   ]);
   const vocabulary = new Set([
@@ -507,7 +517,7 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
   if (candidates.length === 0) return { kind: "not_found" };
 
   const queryTokenSet = new Set(queryTokens);
-  const queryModelNumbers = queryTokens.filter((token) => /\d/.test(token));
+  const queryModelNumbers = queryTokens.filter((token) => /\d/.test(token) || IPHONE_LETTER_MODELS.includes(token));
   const askedVariants = queryTokens.filter((token) => VARIANT_WORDS.has(token));
   // Um modelo listado serve se tem exatamente a versão pedida: nem a menos
   // ("12/12 PRO" não serve pra "12 Pro Max") nem a mais ("12 PRO MAX" não
