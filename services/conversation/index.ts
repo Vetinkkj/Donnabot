@@ -754,6 +754,18 @@ async function isHumanHandoffAbandoned(conversation: { id: string; status: strin
   return Date.now() - lastStoreMessage.createdAt.getTime() > HUMAN_HANDOFF_TIMEOUT_MS;
 }
 
+// Depois desse tempo sem mensagem, carrinho e listas da conversa anterior são esquecidos.
+const CONTEXT_TTL_MS = 12 * 60 * 60 * 1000;
+
+function isConversationStale(lastMessageAt: Date): boolean {
+  return Date.now() - lastMessageAt.getTime() > CONTEXT_TTL_MS;
+}
+
+/** Mantém só o pedido aguardando pagamento (ele existe de verdade); o resto recomeça. */
+function freshContext(context: ConversationContext): Prisma.JsonValue {
+  return (context.pendingOrderId ? { pendingOrderId: context.pendingOrderId } : {}) as Prisma.JsonValue;
+}
+
 export async function handleIncomingMessage(storeId: string, phone: string, text: string, name?: string) {
   const store = await db.store.findUniqueOrThrow({ where: { id: storeId } });
   const customer = await getOrCreateCustomer(storeId, phone, name);
@@ -801,7 +813,12 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
   const ai = getAiProvider();
   const parsed = await ai.parseMessage(expandPlus(text));
 
-  const resolved = await resolveReply(store, storeId, customer.id, conversation.context, parsed, text);
+  // Cliente voltando depois de muito tempo: começa do zero. Sem isso uma peça
+  // que ficou no carrinho de dias atrás entrava junto no pedido novo.
+  const contextForReply = isConversationStale(conversation.lastMessageAt)
+    ? freshContext(readContext(conversation.context))
+    : conversation.context;
+  const resolved = await resolveReply(store, storeId, customer.id, contextForReply, parsed, text);
   const { context, handoff, buttons, image, followUps } = resolved;
   const reply = resumedAfterTimeout ? `${RESUMED_AFTER_TIMEOUT_PREFIX}\n\n${resolved.reply}` : resolved.reply;
 
