@@ -295,6 +295,9 @@ const GENERIC_WORDS = new Set([
   "trincou", "para", "mais", "menos", "melhor", "qualidade", "disponivel", "estoque", "hoje", "agora",
   "urgente", "ainda", "tambem", "aqui", "certo", "certinho", "tipo", "completa", "completo",
   // conversa (sem peça nenhuma): "assim fica difícil de comprar", "vou levar aí pra testar"
+  // perguntas: "qual o valor da tela do redmi note 12?"
+  "qual", "quais", "onde", "como", "sabe", "saber", "informar", "informa", "orcamento", "cotacao", "consultar",
+  "tenho", "temos", "teria", "teriam", "possui", "existe", "chegou", "disponibilidade",
   "assim", "fica", "ficar", "dificil", "facil", "comprar", "compra", "vender", "atencao", "levar", "testar",
   "teste", "amigo", "amiga", "desculpa", "tudo", "beleza", "nada", "olha", "foto", "imagem", "audio",
   "video", "manda", "mandar", "ver", "verdade", "pode", "consegue", "seria", "sera", "entao", "sobre",
