@@ -435,6 +435,70 @@ async function pixRequestReply(store: StorePixConfig, storeId: string, context: 
   };
 }
 
+const DELIVERY_PATTERNS = [
+  /\bentreg(?:a|as|am|ar|ou|ue|uem|ando|ador|adora)\b/,
+  /\bfretes?\b/,
+  /\bmotoboy\b/,
+  /\bmoto ?taxi\b/,
+  /\bdelivery\b/,
+  /\bcorreios?\b/,
+  /\bsedex\b/,
+  /\b(?:retirar|retiro|buscar|pegar)\s+(?:a\s+peca\s+)?(?:na|ai na|ai|aqui na)\s+loja\b/,
+  /\bposso\s+(?:retirar|buscar|pegar)\b/,
+  /\b(?:envia|enviam|envio|manda|mandam)\s+(?:pra|para)\s+(?:ca|outra cidade|minha casa|o endereco|meu endereco)\b/,
+];
+
+/** Cliente perguntou de entrega, frete ou retirada ("tem como entregar?", "vocês entregam?"). */
+function isDeliveryRequest(text: string): boolean {
+  const normalized = normalizeText(text);
+  return DELIVERY_PATTERNS.some((pattern) => pattern.test(normalized));
+}
+
+/**
+ * Número de opção dentro de uma mensagem maior: "Tem como entregar uma\n2",
+ * "entrega a 2?". Só vale número de 1 até o tamanho da lista.
+ */
+function findOptionChoice(text: string, optionCount: number): number | null {
+  for (const line of text.split(/\r?\n/)) {
+    const choice = parseOptionChoice(line, optionCount);
+    if (choice !== null) return choice;
+  }
+  const match = normalizeText(text).match(/\b(?:a|o|opcao|numero|n)\s+([1-9])\b/);
+  if (match) {
+    const index = Number(match[1]) - 1;
+    if (index < optionCount) return index;
+  }
+  return null;
+}
+
+const DELIVERY_FALLBACK = "Sobre a entrega, vou te passar para um atendente que já te explica certinho 🙋‍♀️";
+
+/** Pergunta de entrega: texto da loja (Configurações) ou atendente. Se veio junto o número da opção, separa a peça também. */
+async function deliveryReply(
+  store: { showStockQuantity: boolean; deliveryMessage: string | null },
+  storeId: string,
+  context: ConversationContext,
+  rawText: string
+): Promise<ResolvedReply> {
+  const deliveryText = store.deliveryMessage?.trim() || null;
+
+  if (context.lastOptions?.length) {
+    const choice = findOptionChoice(rawText, context.lastOptions.length);
+    const productId = choice !== null ? context.lastOptions[choice] : "";
+    const product = productId ? await getProduct(storeId, productId) : null;
+    if (product?.active) {
+      const offer = offerProduct(store, context, product, 1);
+      return {
+        ...offer,
+        reply: `${deliveryText ?? "Sobre a entrega, um atendente confirma com você quando fechar o pedido 🙂"}\n\n${offer.reply}`,
+      };
+    }
+  }
+
+  if (deliveryText) return { reply: deliveryText, context };
+  return { reply: DELIVERY_FALLBACK, context, handoff: true };
+}
+
 /** "+" é Plus ("Note 12 Pro+", "S8+"): sem isso a limpeza do texto apaga o sinal. */
 function expandPlus(text: string): string {
   return text.replace(/([A-Za-z0-9])\s*\+(?=[^A-Za-z0-9]|$)/g, "$1 plus");
@@ -519,7 +583,7 @@ async function multiItemReply(
 }
 
 async function resolveReply(
-  store: { welcomeMessage: string; showStockQuantity: boolean; notFoundMessage: string } & StorePixConfig,
+  store: { welcomeMessage: string; showStockQuantity: boolean; notFoundMessage: string; deliveryMessage: string | null } & StorePixConfig,
   storeId: string,
   customerId: string,
   conversationContext: Prisma.JsonValue,
@@ -534,6 +598,10 @@ async function resolveReply(
 
   if (isPixRequest(rawText)) {
     return pixRequestReply(store, storeId, context);
+  }
+
+  if (isDeliveryRequest(rawText)) {
+    return deliveryReply(store, storeId, context, rawText);
   }
 
   // Lista de peças, uma por linha ("Frontal iPhone 6s Plus / Frontal a22 4g / Bateria g22")

@@ -31,6 +31,7 @@ export default async function SettingsPage() {
         welcomeMessage: store.welcomeMessage,
         paymentMessage: store.paymentMessage,
         notFoundMessage: store.notFoundMessage,
+        deliveryMessage: store.deliveryMessage ?? "",
         orderApprovedMessage: store.orderApprovedMessage,
         defaultMinStock: store.defaultMinStock,
         showStockQuantity: store.showStockQuantity,

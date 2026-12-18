@@ -36,6 +36,9 @@ model Store {
   // Quando a peça não é encontrada: a Donna manda isto e passa a conversa
   // para a fila de atendimento.
   notFoundMessage        String      @default("Não temos essa peça no momento 😕, mas vou te passar para um atendente 🙋‍♀️")
+  // Resposta quando o cliente pergunta de entrega/frete/retirada. Vazio = um
+  // atendente responde.
+  deliveryMessage        String?
   orderApprovedMessage   String      @default("✅ Pagamento confirmado! Obrigado pela compra.")
   defaultMinStock        Int         @default(2)
   // A Donna diz ao cliente quantas unidades tem em estoque. Desligado, ela só

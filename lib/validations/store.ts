@@ -12,6 +12,8 @@ export const storeSettingsSchema = z.object({
   orderApprovedMessage: z.string().trim().min(1, "Mensagem de pedido aprovado é obrigatória"),
   // Opcional para chamadas antigas não apagarem o texto.
   notFoundMessage: z.string().trim().min(1, "Mensagem de peça não encontrada é obrigatória").optional(),
+  // Vazio = sem texto de entrega (um atendente responde). Opcional para chamadas antigas não apagarem.
+  deliveryMessage: z.string().trim().max(1000, "Mensagem de entrega longa demais").optional(),
   defaultMinStock: z.coerce.number().int().min(0, "Estoque mínimo não pode ser negativo"),
   // O formulário manda "true"/"false"; opcional para chamadas antigas não apagarem a escolha.
   showStockQuantity: z

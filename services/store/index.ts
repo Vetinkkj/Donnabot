@@ -141,6 +141,7 @@ export async function updateStoreSettings(storeId: string, input: StoreSettingsI
       welcomeMessage: input.welcomeMessage,
       paymentMessage: input.paymentMessage,
       ...(input.notFoundMessage !== undefined ? { notFoundMessage: input.notFoundMessage } : {}),
+      ...(input.deliveryMessage !== undefined ? { deliveryMessage: input.deliveryMessage || null } : {}),
       orderApprovedMessage: input.orderApprovedMessage,
       defaultMinStock: input.defaultMinStock,
       ...(input.showStockQuantity !== undefined ? { showStockQuantity: input.showStockQuantity } : {}),
