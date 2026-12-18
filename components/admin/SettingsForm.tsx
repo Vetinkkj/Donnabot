@@ -16,6 +16,7 @@ export type StoreSettings = {
   welcomeMessage: string;
   paymentMessage: string;
   notFoundMessage: string;
+  deliveryMessage: string;
   orderApprovedMessage: string;
   defaultMinStock: number;
   showStockQuantity: boolean;
@@ -26,7 +27,7 @@ export type StoreSettings = {
 };
 
 type Values = Record<
-  "name" | "botName" | "phone" | "address" | "logoUrl" | "welcomeMessage" | "paymentMessage" | "notFoundMessage" | "orderApprovedMessage" | "defaultMinStock" | "showStockQuantity" | "pixKeyType" | "pixKey" | "pixMerchantName" | "pixCity",
+  "name" | "botName" | "phone" | "address" | "logoUrl" | "welcomeMessage" | "paymentMessage" | "notFoundMessage" | "deliveryMessage" | "orderApprovedMessage" | "defaultMinStock" | "showStockQuantity" | "pixKeyType" | "pixKey" | "pixMerchantName" | "pixCity",
   string
 >;
 
@@ -40,6 +41,7 @@ function toValues(data: StoreSettings): Values {
     welcomeMessage: data.welcomeMessage,
     paymentMessage: data.paymentMessage,
     notFoundMessage: data.notFoundMessage,
+    deliveryMessage: data.deliveryMessage,
     orderApprovedMessage: data.orderApprovedMessage,
     defaultMinStock: String(data.defaultMinStock),
     showStockQuantity: String(data.showStockQuantity),
@@ -230,6 +232,14 @@ export function StoreSettingsFields({
           hint="Enviada quando a loja não tem a peça pedida. Depois dela, a conversa vai para a fila de atendimento."
           rows={2}
           required
+        />
+        <Textarea
+          label="Entrega"
+          value={values.deliveryMessage}
+          onChange={(e) => update("deliveryMessage", e.target.value)}
+          error={fieldErrors?.deliveryMessage}
+          hint="Enviada quando o cliente pergunta de entrega, frete ou retirada. Ex.: “Entregamos sim! Motoboy em toda a cidade por R$ 10, ou retirada na loja.” Deixe em branco para um atendente responder."
+          rows={2}
         />
         <Textarea
           label="Pagamento"
