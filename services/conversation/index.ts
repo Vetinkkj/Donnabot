@@ -302,8 +302,24 @@ function needModelReply(partWords: string[]): string {
     : "Para qual aparelho? Me diga a marca e o modelo (ex.: Redmi 13C, iPhone 11, Moto G22).";
 }
 
-const FALLBACK_REPLY =
-  'Não entendi muito bem 😅 Pode me dizer o nome da peça e o modelo do aparelho? Ou digite "atendente" para falar com alguém.';
+// Não entendeu: passa de verdade para um atendente (a conversa vai para
+// "Aguardando atendente" e o painel apita), em vez de só sugerir.
+const FALLBACK_REPLY = "Não entendi muito bem 😅 Vou te passar para um atendente, só um instante 🙋‍♀️";
+
+const THANKS_REPLY = "De nada! 😊 Se precisar de mais alguma peça, é só me chamar.";
+
+/** "obrigado", "valeu", "ok", "beleza"... sem nada a fazer: agradece em vez de chamar atendente. */
+function isAcknowledgement(text: string): boolean {
+  const normalized = normalizeText(text);
+  return (
+    /^(?:(?:muito )?obrigad[oa]s?(?: (?:viu|mesmo|pela atencao|por tudo|amigo|amiga))*|obg|brigad[oa]|valeu|vlw|ok|okay|blz|beleza|show|top|perfeito|certo|entendi|tmj|combinado|tudo bem|ta bom|ta otimo|joia)$/.test(normalized) ||
+    /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\s]+$/u.test(text.trim())
+  );
+}
+
+/** Resposta que promete atendente (inclui textos escritos pela loja): marca a transferência de verdade. */
+const PROMISES_HUMAN =
+  /\b(?:vou|vamos|irei|iremos)\s+(?:te\s+|lhe\s+)?(?:passar|transferir|encaminhar)\b|\b(?:passar|transferir|encaminhar)\s+(?:voce\s+|vc\s+|seu atendimento\s+|a conversa\s+)?(?:para|pra|pro)\s+(?:um\s+|uma\s+|o\s+|a\s+|nosso\s+|nossa\s+)?(?:atendente|vendedor|vendedora|equipe)\b/;
 
 const EMPTY_CART_REPLY =
   "Seu carrinho está vazio ainda. Me diga qual peça você quer que eu te ajudo a montar o pedido.";
@@ -490,12 +506,21 @@ async function deliveryReply(
       const offer = offerProduct(store, context, product, 1);
       return {
         ...offer,
-        reply: `${deliveryText ?? "Sobre a entrega, um atendente confirma com você quando fechar o pedido 🙂"}\n\n${offer.reply}`,
+        // Sem o "toque em Adicionar": quem fecha agora é o atendente.
+        reply: `${offer.reply
+          .split("\n")
+          .filter((line) => !line.includes('"Adicionar"'))
+          .join("\n")}\n\n${deliveryText ? `${deliveryText}\n` : ""}Sobre a entrega, vou te passar para um atendente que já confirma tudo com você 🙋‍♀️`,
+        buttons: undefined,
+        handoff: true,
       };
     }
   }
 
-  if (deliveryText) return { reply: deliveryText, context };
+  // Entrega/frete sempre vai para um atendente de verdade (endereço, valor, prazo).
+  if (deliveryText) {
+    return { reply: `${deliveryText}\n\nVou te passar para um atendente para combinar os detalhes 🙋‍♀️`, context, handoff: true };
+  }
   return { reply: DELIVERY_FALLBACK, context, handoff: true };
 }
 
@@ -573,12 +598,13 @@ async function multiItemReply(
 
   if (anyFound) out.push("Para levar, responda com o número do item 🙂 Para os outros, me diga o modelo certinho.");
   else out.push("Me diga o modelo certinho de cada um que eu confiro 🙂");
-  if (anyMissing) out.push("Os que não temos, um atendente pode verificar pra você.");
+  if (anyMissing) out.push("Os que não temos, vou passar pra um atendente verificar pra você 🙋‍♀️");
 
   return {
     reply: out.join("\n"),
     context: { ...context, lastProduct: undefined, lastOptions: optionIds, lastPartWords: undefined },
-    buttons: anyMissing ? [HUMAN_BUTTON] : undefined,
+    buttons: undefined,
+    handoff: anyMissing,
   };
 }
 
@@ -594,6 +620,11 @@ async function resolveReply(
 
   if (MEDIA_MARKER.test(rawText.trim())) {
     return { reply: MEDIA_REPLY, context };
+  }
+
+  // "obrigado", "ok"... sem peça oferecida nem pedido em aberto: só agradece.
+  if (!context.lastProduct && !context.pendingOrderId && isAcknowledgement(rawText)) {
+    return { reply: THANKS_REPLY, context };
   }
 
   if (isPixRequest(rawText)) {
@@ -720,10 +751,10 @@ async function resolveReply(
       if (await isOrderStillPending(storeId, context.pendingOrderId)) {
         return { reply: buildPendingOrderHandoffReply(context.pendingOrderId), context, handoff: true };
       }
-      return { reply: FALLBACK_REPLY, context: { ...context, pendingOrderId: undefined } };
+      return { reply: FALLBACK_REPLY, context: { ...context, pendingOrderId: undefined }, handoff: true };
     }
 
-    return { reply: FALLBACK_REPLY, context };
+    return { reply: FALLBACK_REPLY, context, handoff: true };
   }
 
   if (parsed.intent === "product_query") {
@@ -750,7 +781,7 @@ async function resolveReply(
     const partWordsNow = searchText && saidPartType ? partTypeWords(searchText) : context.lastPartWords;
 
     if (result.kind === "unclear") {
-      return { reply: FALLBACK_REPLY, context };
+      return { reply: FALLBACK_REPLY, context, handoff: true };
     }
 
     if (result.kind === "need_model") {
@@ -784,7 +815,7 @@ async function resolveReply(
     return offerProduct(store, context, result.product, parsed.quantity);
   }
 
-  return { reply: FALLBACK_REPLY, context };
+  return { reply: FALLBACK_REPLY, context, handoff: true };
 }
 
 // Corpo de mensagem interativa da Meta aceita no máximo 1024 caracteres.
@@ -887,7 +918,9 @@ export async function handleIncomingMessage(storeId: string, phone: string, text
     ? freshContext(readContext(conversation.context))
     : conversation.context;
   const resolved = await resolveReply(store, storeId, customer.id, contextForReply, parsed, text);
-  const { context, handoff, buttons, image, followUps } = resolved;
+  const { context, buttons, image, followUps } = resolved;
+  // Rede de segurança: falou que vai passar para um atendente → passa mesmo.
+  const handoff = resolved.handoff || PROMISES_HUMAN.test(normalizeText(resolved.reply));
   const reply = resumedAfterTimeout ? `${RESUMED_AFTER_TIMEOUT_PREFIX}\n\n${resolved.reply}` : resolved.reply;
 
   const imageMessageId = image ? await saveMessage(conversation.id, "OUT", `📷 ${image.caption}\n${image.url}`, "IMAGE") : null;
