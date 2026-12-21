@@ -646,6 +646,30 @@ function describeImportError(error: unknown): string {
  * processada de forma independente: um erro numa linha não impede as
  * outras de serem importadas.
  */
+/**
+ * Planilha marcada como "estoque completo da loja": produto ativo com estoque
+ * que não aparece nela (mesmo nome, sem diferenciar maiúsculas — igual à
+ * importação) fica com estoque 0, para a Donna parar de oferecer o que saiu do
+ * sistema da loja. Devolve quantos foram zerados.
+ */
+export async function zeroStockMissingFromSpreadsheet(storeId: string, names: string[]): Promise<number> {
+  const keep = new Set(names.map((name) => name.trim().toLowerCase()).filter(Boolean));
+  if (keep.size === 0) return 0;
+
+  const inStock = await db.product.findMany({
+    where: { storeId, active: true, stockQuantity: { gt: 0 } },
+    select: { id: true, name: true },
+  });
+  const missing = inStock.filter((product) => !keep.has(product.name.trim().toLowerCase())).map((product) => product.id);
+  if (missing.length === 0) return 0;
+
+  const { count } = await db.product.updateMany({
+    where: { storeId, id: { in: missing } },
+    data: { stockQuantity: 0 },
+  });
+  return count;
+}
+
 export async function importProducts(storeId: string, rows: ImportRow[]): Promise<ImportRowResult[]> {
   const results: ImportRowResult[] = [];
   const store = await db.store.findUniqueOrThrow({ where: { id: storeId } });

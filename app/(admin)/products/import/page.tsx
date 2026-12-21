@@ -89,6 +89,10 @@ export default function ImportProductsPage() {
   const [importResult, setImportResult] = useState<ImportSummary | null>(null);
   const [skippedCount, setSkippedCount] = useState(0);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  // "Esta planilha é o estoque completo da loja": zera quem não veio nela.
+  const [fullStock, setFullStock] = useState(false);
+  const [zeroedCount, setZeroedCount] = useState<number | null>(null);
+  const [zeroError, setZeroError] = useState<string | null>(null);
 
   async function handleFile(file: File) {
     setParsing(true);
@@ -165,6 +169,24 @@ export default function ImportProductsPage() {
         setProgress({ done: Math.min(start + batch.length, payload.length), total: payload.length });
       }
       setSkippedCount(builtRows.length - validRows.length);
+      setZeroedCount(null);
+      setZeroError(null);
+      if (fullStock) {
+        // Linhas puladas (sem preço etc.) também contam como "a loja ainda tem".
+        const names = builtRows.map((row) => row.name).filter(Boolean);
+        try {
+          const res = await fetch("/api/admin/products/import/reconcile", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ names }),
+          });
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(json.error ?? "Erro ao zerar o estoque dos produtos fora da planilha");
+          setZeroedCount(json.data.zeroed as number);
+        } catch (error) {
+          setZeroError(error instanceof Error ? error.message : "Erro ao zerar o estoque dos produtos fora da planilha");
+        }
+      }
       setImportResult(combined);
     } catch {
       setSubmitError("Erro de conexão ao importar. Pode importar de novo: o que já foi salvo só é atualizado.");
@@ -175,6 +197,8 @@ export default function ImportProductsPage() {
   }
 
   function reset() {
+    setZeroedCount(null);
+    setZeroError(null);
     setParsed(null);
     setMapping({});
     setImportResult(null);
@@ -202,7 +226,13 @@ export default function ImportProductsPage() {
             <Badge tone="neutral">{importResult.summary.updated} atualizados</Badge>
             {importResult.summary.errors > 0 && <Badge tone="danger">{importResult.summary.errors} com erro</Badge>}
             {skippedCount > 0 && <Badge tone="warning">{skippedCount} pulados na pré-validação</Badge>}
+            {zeroedCount !== null && (
+              <Badge tone="neutral">
+                {zeroedCount} {zeroedCount === 1 ? "produto fora da planilha ficou" : "produtos fora da planilha ficaram"} com estoque 0
+              </Badge>
+            )}
           </div>
+          {zeroError && <p className="text-sm text-red-600">{zeroError}</p>}
           {importResult.results.some((r) => r.action === "error") && (
             <ul className="list-inside list-disc text-sm text-red-600">
               {importResult.results
@@ -316,6 +346,22 @@ export default function ImportProductsPage() {
               {validRows.length} de {builtRows.length} linhas prontas para importar.
             </p>
           </div>
+
+          <label className="flex items-start gap-2.5 rounded-lg border border-zinc-200 px-3 py-2.5 text-sm dark:border-zinc-800">
+            <input
+              type="checkbox"
+              checked={fullStock}
+              onChange={(e) => setFullStock(e.target.checked)}
+              className="mt-0.5 size-4 accent-emerald-500"
+            />
+            <span>
+              <span className="font-medium text-zinc-800 dark:text-zinc-200">Esta planilha é o estoque completo da loja</span>
+              <span className="block text-zinc-500 dark:text-zinc-400">
+                Produtos cadastrados que não estão nesta planilha ficam com estoque 0, e a Donna para de oferecer. Marque só se
+                a planilha tiver todos os produtos que a loja vende.
+              </span>
+            </span>
+          </label>
 
           {submitError && <p className="text-sm text-red-600">{submitError}</p>}
 
