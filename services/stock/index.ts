@@ -378,6 +378,26 @@ function featureTokens(text: string): string[] {
 // modelo básico.
 const VARIANT_WORDS = new Set(["pro", "max", "plus", "mini", "ultra", "lite", "fe", "prime", "power", "play", "neo", "note", "edge", "fusion"]);
 
+const LEADING_VARIANT_WORDS = new Set(["note", "edge"]);
+
+const isModelToken = (token: string) => /\d/.test(token) || IPHONE_LETTER_MODELS.includes(token);
+
+/**
+ * Palavras de versão coladas no número do modelo: depois dele ("S23 ULTRA",
+ * "13 PRO MAX", "G8 POWER") ou, para Note/Edge, antes ("REDMI NOTE 9", "EDGE
+ * 50"). Solta no nome não é versão do aparelho: em "BATERIA IPHONE 11 HK ULTRA"
+ * o Ultra é a linha da bateria, e em "FLEX POWER G31" o Power é a peça.
+ */
+function modelVariants(tokens: string[]): Set<string> {
+  const variants = new Set<string>();
+  tokens.forEach((token, index) => {
+    if (!isModelToken(token)) return;
+    for (let after = index + 1; after < tokens.length && VARIANT_WORDS.has(tokens[after]); after++) variants.add(tokens[after]);
+    for (let before = index - 1; before >= 0 && LEADING_VARIANT_WORDS.has(tokens[before]); before--) variants.add(tokens[before]);
+  });
+  return variants;
+}
+
 const isFeatureToken = (token: string) => token.startsWith("sem_") || token.startsWith("com_");
 const oppositeFeature = (token: string) => (token.startsWith("sem_") ? `com_${token.slice(4)}` : `sem_${token.slice(4)}`);
 
@@ -388,7 +408,7 @@ type IndexedProduct = {
   /** identity + descrição — só pra pontuar, nunca pra exigir */
   all: Set<string>;
   /** Pedaços separados por "/" — cada um é um modelo compatível ("12/12 PRO" = 12 e 12 Pro). */
-  segments: Set<string>[];
+  segments: { tokens: Set<string>; variants: Set<string> }[];
   nameLength: number;
 };
 
@@ -426,8 +446,9 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
     const descriptionTokens = product.description ? featureTokens(product.description) : [];
     const segments = tagFeatures([product.name, product.model, product.compatibility].filter(Boolean).join(" / "))
       .split("/")
-      .map((segment) => new Set(normalizedTokens(segment)))
-      .filter((segment) => segment.size > 0);
+      .map((segment) => normalizedTokens(segment))
+      .filter((tokens) => tokens.length > 0)
+      .map((tokens) => ({ tokens: new Set(tokens), variants: modelVariants(tokens) }));
     return {
       product,
       identity: new Set(identityTokens),
@@ -516,17 +537,17 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
 
   if (candidates.length === 0) return { kind: "not_found" };
 
-  const queryTokenSet = new Set(queryTokens);
-  const queryModelNumbers = queryTokens.filter((token) => /\d/.test(token) || IPHONE_LETTER_MODELS.includes(token));
-  const askedVariants = queryTokens.filter((token) => VARIANT_WORDS.has(token));
+  const queryModelNumbers = queryTokens.filter(isModelToken);
+  const askedVariantSet = modelVariants(queryTokens);
+  const askedVariants = [...askedVariantSet];
   // Um modelo listado serve se tem exatamente a versão pedida: nem a menos
   // ("12/12 PRO" não serve pra "12 Pro Max") nem a mais ("12 PRO MAX" não
   // serve pra "12").
-  const segmentFits = (segment: Set<string>) =>
-    askedVariants.every((token) => segment.has(token)) &&
-    ![...segment].some((token) => VARIANT_WORDS.has(token) && !queryTokenSet.has(token));
+  const segmentFits = (segment: IndexedProduct["segments"][number]) =>
+    askedVariants.every((token) => segment.variants.has(token)) &&
+    ![...segment.variants].some((token) => !askedVariantSet.has(token));
   const hasUnaskedVariant = ({ item }: (typeof candidates)[number]) => {
-    const withModel = item.segments.filter((segment) => queryModelNumbers.some((token) => segment.has(token)));
+    const withModel = item.segments.filter((segment) => queryModelNumbers.some((token) => segment.tokens.has(token)));
     const relevant = withModel.length > 0 ? withModel : item.segments;
     if (relevant.length === 0) return askedVariants.length > 0;
     return !relevant.some(segmentFits);
@@ -646,6 +667,30 @@ function describeImportError(error: unknown): string {
  * processada de forma independente: um erro numa linha não impede as
  * outras de serem importadas.
  */
+/**
+ * Planilha marcada como "estoque completo da loja": produto ativo com estoque
+ * que não aparece nela (mesmo nome, sem diferenciar maiúsculas — igual à
+ * importação) fica com estoque 0, para a Donna parar de oferecer o que saiu do
+ * sistema da loja. Devolve quantos foram zerados.
+ */
+export async function zeroStockMissingFromSpreadsheet(storeId: string, names: string[]): Promise<number> {
+  const keep = new Set(names.map((name) => name.trim().toLowerCase()).filter(Boolean));
+  if (keep.size === 0) return 0;
+
+  const inStock = await db.product.findMany({
+    where: { storeId, active: true, stockQuantity: { gt: 0 } },
+    select: { id: true, name: true },
+  });
+  const missing = inStock.filter((product) => !keep.has(product.name.trim().toLowerCase())).map((product) => product.id);
+  if (missing.length === 0) return 0;
+
+  const { count } = await db.product.updateMany({
+    where: { storeId, id: { in: missing } },
+    data: { stockQuantity: 0 },
+  });
+  return count;
+}
+
 export async function importProducts(storeId: string, rows: ImportRow[]): Promise<ImportRowResult[]> {
   const results: ImportRowResult[] = [];
   const store = await db.store.findUniqueOrThrow({ where: { id: storeId } });
