@@ -378,6 +378,26 @@ function featureTokens(text: string): string[] {
 // modelo básico.
 const VARIANT_WORDS = new Set(["pro", "max", "plus", "mini", "ultra", "lite", "fe", "prime", "power", "play", "neo", "note", "edge", "fusion"]);
 
+const LEADING_VARIANT_WORDS = new Set(["note", "edge"]);
+
+const isModelToken = (token: string) => /\d/.test(token) || IPHONE_LETTER_MODELS.includes(token);
+
+/**
+ * Palavras de versão coladas no número do modelo: depois dele ("S23 ULTRA",
+ * "13 PRO MAX", "G8 POWER") ou, para Note/Edge, antes ("REDMI NOTE 9", "EDGE
+ * 50"). Solta no nome não é versão do aparelho: em "BATERIA IPHONE 11 HK ULTRA"
+ * o Ultra é a linha da bateria, e em "FLEX POWER G31" o Power é a peça.
+ */
+function modelVariants(tokens: string[]): Set<string> {
+  const variants = new Set<string>();
+  tokens.forEach((token, index) => {
+    if (!isModelToken(token)) return;
+    for (let after = index + 1; after < tokens.length && VARIANT_WORDS.has(tokens[after]); after++) variants.add(tokens[after]);
+    for (let before = index - 1; before >= 0 && LEADING_VARIANT_WORDS.has(tokens[before]); before--) variants.add(tokens[before]);
+  });
+  return variants;
+}
+
 const isFeatureToken = (token: string) => token.startsWith("sem_") || token.startsWith("com_");
 const oppositeFeature = (token: string) => (token.startsWith("sem_") ? `com_${token.slice(4)}` : `sem_${token.slice(4)}`);
 
@@ -388,7 +408,7 @@ type IndexedProduct = {
   /** identity + descrição — só pra pontuar, nunca pra exigir */
   all: Set<string>;
   /** Pedaços separados por "/" — cada um é um modelo compatível ("12/12 PRO" = 12 e 12 Pro). */
-  segments: Set<string>[];
+  segments: { tokens: Set<string>; variants: Set<string> }[];
   nameLength: number;
 };
 
@@ -426,8 +446,9 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
     const descriptionTokens = product.description ? featureTokens(product.description) : [];
     const segments = tagFeatures([product.name, product.model, product.compatibility].filter(Boolean).join(" / "))
       .split("/")
-      .map((segment) => new Set(normalizedTokens(segment)))
-      .filter((segment) => segment.size > 0);
+      .map((segment) => normalizedTokens(segment))
+      .filter((tokens) => tokens.length > 0)
+      .map((tokens) => ({ tokens: new Set(tokens), variants: modelVariants(tokens) }));
     return {
       product,
       identity: new Set(identityTokens),
@@ -516,17 +537,17 @@ export function matchProducts(products: ProductWithCategory[], queryText: string
 
   if (candidates.length === 0) return { kind: "not_found" };
 
-  const queryTokenSet = new Set(queryTokens);
-  const queryModelNumbers = queryTokens.filter((token) => /\d/.test(token) || IPHONE_LETTER_MODELS.includes(token));
-  const askedVariants = queryTokens.filter((token) => VARIANT_WORDS.has(token));
+  const queryModelNumbers = queryTokens.filter(isModelToken);
+  const askedVariantSet = modelVariants(queryTokens);
+  const askedVariants = [...askedVariantSet];
   // Um modelo listado serve se tem exatamente a versão pedida: nem a menos
   // ("12/12 PRO" não serve pra "12 Pro Max") nem a mais ("12 PRO MAX" não
   // serve pra "12").
-  const segmentFits = (segment: Set<string>) =>
-    askedVariants.every((token) => segment.has(token)) &&
-    ![...segment].some((token) => VARIANT_WORDS.has(token) && !queryTokenSet.has(token));
+  const segmentFits = (segment: IndexedProduct["segments"][number]) =>
+    askedVariants.every((token) => segment.variants.has(token)) &&
+    ![...segment.variants].some((token) => !askedVariantSet.has(token));
   const hasUnaskedVariant = ({ item }: (typeof candidates)[number]) => {
-    const withModel = item.segments.filter((segment) => queryModelNumbers.some((token) => segment.has(token)));
+    const withModel = item.segments.filter((segment) => queryModelNumbers.some((token) => segment.tokens.has(token)));
     const relevant = withModel.length > 0 ? withModel : item.segments;
     if (relevant.length === 0) return askedVariants.length > 0;
     return !relevant.some(segmentFits);
